@@ -9247,7 +9247,8 @@
               if (window.electronAPI && typeof window.electronAPI.invoke === 'function') {
                 console.log('[KEYWORD-SETTINGS] ✅ window.electronAPI.invoke 사용');
                 const response = await window.electronAPI.invoke('check-api-keys');
-                console.log('[KEYWORD-SETTINGS] ✅ check-api-keys IPC 응답:', response);
+                // Field names only: the response now carries every stored key, and key values must not reach the console.
+                console.log('[KEYWORD-SETTINGS] ✅ check-api-keys IPC 응답(칸 이름):', response ? Object.keys(response) : response);
 
                 if (response) {
                   apiKeys = response;
