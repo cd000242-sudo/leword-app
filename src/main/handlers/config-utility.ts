@@ -115,6 +115,12 @@ export function setupConfigUtilityHandlers(): void {
         return {
           naverClientId: env.naverClientId || '',
           naverClientSecret: env.naverClientSecret || '',
+          // NAVER API HUB keys: the settings screen refills its inputs from this response. Leaving them out
+          // blanked the screen and the next [Save] erased the stored keys. The catch fallback below omits
+          // them on purpose so the screen can tell "load failed" from "nothing stored".
+          naverApiHubKeyId: env.naverApiHubKeyId || '',
+          naverApiHubKey: env.naverApiHubKey || '',
+          naverApiHubKeyPool: sanitizeApiHubKeyPool(env.naverApiHubKeyPool),
           youtubeApiKey: env.youtubeApiKey || '',
           naverSearchAdAccessLicense: env.naverSearchAdAccessLicense || '',
           naverSearchAdSecretKey: env.naverSearchAdSecretKey || '',

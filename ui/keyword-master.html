@@ -735,6 +735,7 @@
       }
     }
   </script>
+  <script src="secret-field-lock.js"></script>
   <script>
     // v2.42.23: 버전 뱃지 표시 (자동 업데이트 확인용)
     // v2.48.3: 클릭 비활성화 (사용자 보고: 버튼 누르니까 GitHub로 가짐 — 안 열리게)
@@ -9453,6 +9454,8 @@
             // NAVER API HUB 키 (개발자센터 종료 대비 신규 체계)
             const hubKeyIdInput = document.getElementById('keywordNaverApiHubKeyId');
             const hubKeyInput = document.getElementById('keywordNaverApiHubKey');
+            // Saving sends the main HUB key only when this load really received it (a failed or older response must not blank it).
+            window.naverApiHubKeysLoaded = typeof apiKeys.naverApiHubKeyId === 'string' && typeof apiKeys.naverApiHubKey === 'string';
             if (hubKeyIdInput) hubKeyIdInput.value = apiKeys.naverApiHubKeyId || '';
             if (hubKeyInput) hubKeyInput.value = apiKeys.naverApiHubKey || '';
             if (window.renderNaverApiHubPoolRows) window.renderNaverApiHubPoolRows(apiKeys.naverApiHubKeyPool);
@@ -9545,6 +9548,12 @@
               if (cSub) cSub.value = apiKeys.coupangSubId || '';
             } catch (e) { /* 쿠팡 필드 없음 */ }
 
+            // Saved keys come back masked and locked; empty fields stay open for typing.
+            if (window.LewordSecretLock) {
+              window.LewordSecretLock.attachDefaults();
+              window.LewordSecretLock.syncAll();
+            }
+
             console.log('[KEYWORD-SETTINGS] 설정 로드 완료:', {
               naver: { hasId: !!naverIdInput?.value, hasSecret: !!naverSecretInput?.value },
               youtube: { hasKey: !!youtubeKeyInput?.value },
@@ -9627,14 +9636,22 @@
           window.setNaverApiHubPoolStatus(statusEl, stateText || '확인 필요');
           row.append(hubKeyIdInput, hubKeyInput, probeBtn, removeBtn, statusEl);
           box.appendChild(row);
+          // Saved rows come masked and locked with a [보기] button; a new empty row stays open for typing.
+          if (window.LewordSecretLock) {
+            const wrapperStyle = 'flex: 1 1 190px; min-width: 170px;';
+            window.LewordSecretLock.attach(hubKeyIdInput, { wrapperStyle });
+            window.LewordSecretLock.attach(hubKeyInput, { wrapperStyle });
+          }
         };
         window.renderNaverApiHubPoolRows = function renderNaverApiHubPoolRows(pool) {
           const box = document.getElementById('naverApiHubPoolRows');
           if (!box) return;
+          // A response without the list (failed load, older handler) must not count as "loaded with 0 rows":
+          // saving sends the list only after a load really drew it, so it can never wipe the saved keys.
+          if (!Array.isArray(pool)) return;
           box.textContent = '';
-          // Saving sends the list only after a load drew it, so a failed load can never wipe saved keys.
           window.naverApiHubPoolLoaded = true;
-          const entries = Array.isArray(pool) ? pool : [];
+          const entries = pool;
           entries.forEach((entry) => window.addNaverApiHubPoolRow(entry, '사용 가능'));
           const api = window.electronAPI;
           if (!entries.length || !api || !api.invoke) return;
@@ -9654,11 +9671,15 @@
           window.setNaverApiHubPoolStatus(statusEl, '확인 중…');
           try {
             const api = window.electronAPI || window.blogger;
-            const payload = { keyId, key, poolEntry: true, pool: window.collectNaverApiHubPoolRows() };
+            // The whole list is stored on success, so send it only when this screen really loaded the saved list.
+            const payload = { keyId, key, poolEntry: true, pool: window.naverApiHubPoolLoaded ? window.collectNaverApiHubPoolRows() : undefined };
             const result = api && api.probeNaverApiHub
               ? await api.probeNaverApiHub(payload)
               : (api && api.invoke ? await api.invoke('probe-naver-api-hub', payload) : null);
             window.setNaverApiHubPoolStatus(statusEl, result && result.ok ? '사용 가능' : '확인 필요');
+            if (result && result.ok && window.LewordSecretLock) {
+              window.LewordSecretLock.lockFilled([row.querySelector('.naverApiHubPoolKeyId'), row.querySelector('.naverApiHubPoolKey')]);
+            }
           } catch (error) {
             window.setNaverApiHubPoolStatus(statusEl, '확인 필요');
           }
@@ -9683,6 +9704,10 @@
               if (statusEl) {
                 statusEl.textContent = '✅ ' + (result.detail || '연결 성공') + ' — 저장 완료, 이후 호출은 API HUB 로 나갑니다.';
                 statusEl.style.color = '#6ee7b7';
+              }
+              // Saved now: mask and lock both inputs again, values stay.
+              if (window.LewordSecretLock) {
+                window.LewordSecretLock.lockFilled([document.getElementById('keywordNaverApiHubKeyId'), document.getElementById('keywordNaverApiHubKey')]);
               }
             } else if (statusEl) {
               statusEl.textContent = '❌ ' + (result?.detail || '연결 실패');
@@ -9711,6 +9736,8 @@
             const coupangAccessInput = document.getElementById('keywordCoupangAccessKey');
             const coupangSecretInput = document.getElementById('keywordCoupangSecretKey');
             const coupangSubInput = document.getElementById('keywordCoupangSubId');
+            const hubKeyIdValue = document.getElementById('keywordNaverApiHubKeyId')?.value?.trim() || '';
+            const hubKeyValue = document.getElementById('keywordNaverApiHubKey')?.value?.trim() || '';
 
             const settings = {
               naverClientId: naverIdInput?.value?.trim() || '',
@@ -9733,8 +9760,10 @@
               // Bright Data(설계실 커뮤니티 검색) — 칸이 있을 때만 보낸다(다른 칸을 빈 값으로 덮지 않게).
               ...(document.getElementById('keywordBrightDataToken') ? { brightDataToken: document.getElementById('keywordBrightDataToken').value.trim() } : {}),
               ...(document.getElementById('keywordBrightDataZone') ? { brightDataZone: document.getElementById('keywordBrightDataZone').value.trim() } : {}),
-              naverApiHubKeyId: document.getElementById('keywordNaverApiHubKeyId')?.value?.trim() || '',
-              naverApiHubKey: document.getElementById('keywordNaverApiHubKey')?.value?.trim() || '',
+              // Main HUB key: sent when this screen loaded it (clearing it on purpose then works) or the user typed a full
+              // pair. A failed / older load leaves the inputs blank, and a blank must never erase the stored key.
+              ...(window.naverApiHubKeysLoaded || (hubKeyIdValue && hubKeyValue)
+                ? { naverApiHubKeyId: hubKeyIdValue, naverApiHubKey: hubKeyValue } : {}),
               // 다른 계정 키 — 목록이 화면에 있을 때만 보낸다 (없는 칸으로 저장된 키를 지우지 않게).
               ...(document.getElementById('naverApiHubPoolRows') ? { naverApiHubKeyPool: window.naverApiHubPoolLoaded ? window.collectNaverApiHubPoolRows() : undefined } : {}),
               // 사이트 폴더(2026-09-17) — 비운 채 저장하면 자동 찾기로 돌아간다. 그래서 빈 값도 보낸다.
@@ -9779,6 +9808,8 @@
                 searchAd: result?.saved?.searchAd
               });
 
+              // Saved: every filled key goes back to masked + locked with its value kept.
+              if (window.LewordSecretLock) window.LewordSecretLock.syncAll();
               alert('✅ 키워드 설정이 저장되었습니다!');
 
               // 저장 직후 모달을 닫지 않고, 필드를 다시 로드해서 저장된 값이 표시되는지 확인
