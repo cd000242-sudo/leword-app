@@ -218,8 +218,13 @@ jobs:
           git add -A spa/public/data/today-picks-archive
           if git diff --cached --quiet; then echo '변경 없음.'; exit 0; fi
           git commit -m "chore(picks): 오늘의 네이버 추천키워드 $(date -u '+%Y-%m-%d %H:%M UTC')"
-          git pull --rebase origin main
-          git push
+          # The site repository gets a data commit every few minutes, so a push can lose the race right after the rebase.
+          # A lost push throws away a two-hour measurement (2026-12-01), so try again a few times.
+          for attempt in 1 2 3 4 5; do
+            if git pull --rebase origin main && git push; then break; fi
+            if [ "$attempt" -eq 5 ]; then echo '::error::push failed after 5 attempts'; exit 1; fi
+            sleep $((attempt * 5))
+          done
 
       # 창고 훑기(2026-10-11 사장님 "황금이 많아야 돼") — 발행 뒤 남는 시간에 아직 안 잰 창고 후보(검색량 2천+)의 문서 수를 재서
       # 황금 재고에 남긴다. 창고 표본 실측으로 황금 ~1,900개가 숨어 있었다. 회차당 2,500콜(약 14분) — 판을 늦추지 않는다.
