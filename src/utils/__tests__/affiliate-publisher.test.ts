@@ -77,6 +77,12 @@ describe('operator affiliate publication', () => {
     expect(written(gh).collectedAt).toBe(older);
     expect(written(gh).sites.brandconnect.checkedAt).toBe(older);
   });
+  it('preserves the per-query measurement time for an expanded product keyword', async () => {
+    const { gh, deps } = harness();
+    const expanded = { ...product(), slots: [{ keyword: '브랜드 상품 비교', volume: 600, documentCount: 100, measuredAt: stamp }] };
+    await publishAppAffiliateSnapshot({ sites: { toss: { ...lane(), items: [expanded] } } }, deps);
+    expect(written(gh).sites.toss.items[0].slots[0].measuredAt).toBe(stamp);
+  });
   it('does not advance the enrichment time when every collection failed', async () => {
     const { gh, deps } = harness({ ...snapshot(older), enrichedAt: older });
     await publishAppAffiliateSnapshot({ enrichedAt: stamp, checkedAt: stamp, sites: { toss: { items: [], status: 'collection-failed' } } }, deps);

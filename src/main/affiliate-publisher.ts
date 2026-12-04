@@ -95,6 +95,7 @@ function item(raw: any, now: number): any | null {
   for (const key of ['serpTop', 'needSerpTop']) if (key in raw) out[key] = serp(raw[key]);
   if ('seat' in raw) out.seat = seat(raw.seat, now);
   if (Array.isArray(raw.slots)) out.slots = raw.slots.slice(0, 30).filter(object).map((s: any) => ({
+    ...(date(s.measuredAt, now) ? { measuredAt: s.measuredAt } : {}),
     ...pickStrings(s, ['keyword']), ...pickNumbers(s, ['volume', 'documentCount', 'ratio']), ...(s.seat ? { seat: seat(s.seat, now) } : {}),
   }));
   if (Array.isArray(raw.keywordEvidence)) out.keywordEvidence = raw.keywordEvidence.slice(0, 40).filter(object).map((e: any) => ({

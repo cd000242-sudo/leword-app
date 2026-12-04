@@ -166,7 +166,44 @@ function parseBrandConnect() {
   return items;
 }
 
-async function analyze(items, creds) {
+// 상품명·니즈·롱테일에 같은 검색어의 문서수와 상위 제목을 붙인다.
+function createBlogMeasurement(creds, apiFetch = require('../src/utils/naver-api-hub').naverApiFetch, legacyFetch = fetch) {
+  const headers = {
+    'X-Naver-Client-Id': creds.naverClientId || process.env.NAVER_CLIENT_ID || '',
+    'X-Naver-Client-Secret': creds.naverClientSecret || process.env.NAVER_CLIENT_SECRET || '',
+  };
+  const hasLegacy = Boolean(headers['X-Naver-Client-Id'] && headers['X-Naver-Client-Secret']);
+  let legacyOnly = false;
+  return async (keyword) => {
+    const url = new URL('https://openapi.naver.com/v1/search/blog.json');
+    url.searchParams.set('query', keyword);
+    url.searchParams.set('display', '10');
+    const request = () => ({ headers, signal: AbortSignal.timeout(12_000) });
+    try {
+      let response;
+      if (!legacyOnly) {
+        try {
+          response = await apiFetch(url.href, request());
+          // 구버전 설치판은 키 풀 오류 대신 첫 HUB 키의 일별 한도 응답을 그대로 반환한다.
+          if (hasLegacy && response.status === 429 && response.url && new URL(response.url).hostname.endsWith('.apigw.ntruss.com')) {
+            const message = await response.text();
+            if (/일별\s*사용량\s*한도|daily.{0,24}quota/i.test(message)) legacyOnly = true;
+          }
+        } catch (error) {
+          if (error?.name !== 'ApiHubQuotaExhaustedError' || !hasLegacy) return null;
+          legacyOnly = true;
+        }
+      }
+      if (legacyOnly) response = await legacyFetch(url.href, request());
+      if (!response?.ok) return null;
+      const payload = await response.json();
+      if (!Number.isFinite(payload?.total) || payload.total < 0 || !Array.isArray(payload.items)) return null;
+      return { documentCount: payload.total, serpTop: titleExactness(payload.items.map(row => row?.title), keyword) };
+    } catch { return null; }
+  };
+}
+
+async function analyze(items, creds, measureBlog) {
   const { measuredSearchVolume } = await import('./affiliate-recommendation.mjs');
   const { getNaverSearchAdKeywordVolume } = require('../src/utils/naver-searchad-api');
   const searchAd = {
@@ -193,38 +230,16 @@ async function analyze(items, creds) {
   // 로컬 실행은 env 가 아니라 앱 설정에 키가 있다 — 둘 다 본다.
   const hubKeyId = (process.env.NAVER_APIHUB_KEY_ID || creds.naverApiHubKeyId || '').trim();
   const hubKey = (process.env.NAVER_APIHUB_KEY || creds.naverApiHubKey || '').trim();
-  const hubBase = (process.env.NAVER_APIHUB_BASE || creds.naverApiHubBase || 'https://naverapihub.apigw.ntruss.com').trim();
   const useHub = hubKeyId && hubKey;
-  console.log(`실측 경로: ${useHub ? 'NAVER API HUB (' + hubBase + ')' : '개발자센터 legacy'}`);
-  const blog = (keyword) => new Promise((resolve) => {
-    const blogUrl = useHub
-      ? `${hubBase}/search/v1/blog?query=${encodeURIComponent(keyword)}&display=10`
-      : `https://openapi.naver.com/v1/search/blog.json?query=${encodeURIComponent(keyword)}&display=10`;
-    const blogHeaders = useHub
-      ? { 'X-NCP-APIGW-API-KEY-ID': hubKeyId, 'X-NCP-APIGW-API-KEY': hubKey }
-      : { 'X-Naver-Client-Id': creds.naverClientId, 'X-Naver-Client-Secret': creds.naverClientSecret };
-    https.get(blogUrl, {
-      headers: blogHeaders,
-    }, (res) => {
-      let data = '';
-      res.on('data', (c) => { data += c; });
-      res.on('end', () => { try { resolve(res.statusCode === 200 ? JSON.parse(data) : null); } catch { resolve(null); } });
-    }).setTimeout(12000, function () { this.destroy(); }).on('error', () => resolve(null));
-  });
 
   for (let i = 0; i < items.length; i += 6) {
     if (i > 0) await sleep(800);
-    const batch = await Promise.all(items.slice(i, i + 6).map((item) => blog(item.keyword)));
+    const batch = await Promise.all(items.slice(i, i + 6).map((item) => measureBlog(item.keyword)));
     batch.forEach((payload, at) => {
       const item = items[i + at];
       item.searchVolume = volumes.get(item.keyword.replace(/\s+/g, '')) ?? null;
-      if (payload && typeof payload.total === 'number' && Number.isFinite(payload.total) && payload.total >= 0 && Array.isArray(payload.items)) {
-        item.documentCount = payload.total;
-        item.serpTop = titleExactness((payload.items || []).map((row) => row.title), item.keyword);
-      } else {
-        item.documentCount = null;
-        item.serpTop = null;
-      }
+      item.documentCount = payload?.documentCount ?? null;
+      item.serpTop = payload?.serpTop ?? null;
       item.keywordEvidence = [{ query: item.keyword, serpQuery: item.keyword, monthlySearches: item.searchVolume,
         documentCount: item.documentCount, serpTop: item.serpTop, measuredAt: new Date().toISOString(), source: 'naver-searchad+blog-search' }];
     });
@@ -262,7 +277,7 @@ async function analyze(items, creds) {
  * 후보(need-keywords.ts 도출)를 검색광고로 실측해 최고 수요 하나를 고르고,
  * 수수료율이 있는 레인은 건당 수익(가격×요율 단순 산술)을 함께 싣는다.
  */
-async function attachNeedKeywords(items, creds) {
+async function attachNeedKeywords(items, creds, fetchNeedSerp) {
   const { deriveNeedKeywordCandidates, perSaleCommission } = require('../src/utils/need-keywords');
   const { measuredSearchVolume, selectAffiliateCandidate } = await import('./affiliate-recommendation.mjs');
   const { getNaverSearchAdKeywordVolume } = require('../src/utils/naver-searchad-api');
@@ -271,31 +286,6 @@ async function attachNeedKeywords(items, creds) {
     secretKey: creds.naverSearchAdSecretKey,
     customerId: creds.naverSearchAdCustomerId,
   };
-
-  /** 니즈 후보의 블로그 문서수. 위 상품명 실측과 같은 경로(HUB → legacy)를 쓴다. */
-  const hubKeyId = (process.env.NAVER_APIHUB_KEY_ID || creds.naverApiHubKeyId || '').trim();
-  const hubKey = (process.env.NAVER_APIHUB_KEY || creds.naverApiHubKey || '').trim();
-  const hubBase = (process.env.NAVER_APIHUB_BASE || creds.naverApiHubBase || 'https://naverapihub.apigw.ntruss.com').trim();
-  const useHub = Boolean(hubKeyId && hubKey);
-  const fetchNeedSerp = (keyword) => new Promise((resolve) => {
-    const url = useHub
-      ? `${hubBase}/search/v1/blog?query=${encodeURIComponent(keyword)}&display=10`
-      : `https://openapi.naver.com/v1/search/blog.json?query=${encodeURIComponent(keyword)}&display=10`;
-    const headers = useHub
-      ? { 'X-NCP-APIGW-API-KEY-ID': hubKeyId, 'X-NCP-APIGW-API-KEY': hubKey }
-      : { 'X-Naver-Client-Id': creds.naverClientId, 'X-Naver-Client-Secret': creds.naverClientSecret };
-    https.get(url, { headers }, (res) => {
-      let data = '';
-      res.on('data', (chunk) => { data += chunk; });
-      res.on('end', () => {
-        try {
-          const payload = res.statusCode === 200 ? JSON.parse(data) : null;
-          resolve(payload && typeof payload.total === 'number' && Number.isFinite(payload.total) && payload.total >= 0 && Array.isArray(payload.items)
-            ? { documentCount: payload.total, serpTop: titleExactness(payload.items.map((row) => row.title), keyword) } : null);
-        } catch { resolve(null); }
-      });
-    }).setTimeout(12000, function () { this.destroy(); }).on('error', () => resolve(null));
-  });
 
   const candidatesByItem = items.map((item) => deriveNeedKeywordCandidates(item.name, item.brand).slice(0, 5));
   const uniq = [...new Set(candidatesByItem.flat().map((k) => k.trim()).filter(Boolean))];
@@ -510,6 +500,7 @@ async function main() {
   const { EnvironmentManager } = require('../src/utils/environment-manager');
   const manager = EnvironmentManager.getInstance ? EnvironmentManager.getInstance() : new EnvironmentManager();
   const creds = manager.getConfig();
+  const measureBlog = createBlogMeasurement(creds);
 
   const sites = { toss: { label: '토스쇼핑 쉐어링크', items: parseToss() },
     brandconnect: { label: '네이버 브랜드커넥트', items: parseBrandConnect() } };
@@ -528,7 +519,7 @@ async function main() {
     site.status = 'ready';
     const prepared = prepareCampaignInventory(site.items, { collectedAt: site.collectedAt, keywordOf: productKeyword, limit });
     console.log(`■ ${site.label} — 전체 상품 ${prepared.items.length}건 · 실측 대상 ${prepared.targets.length}건`);
-    const measured = await attachNeedKeywords(await analyze(prepared.targets, creds), creds);
+    const measured = await attachNeedKeywords(await analyze(prepared.targets, creds, measureBlog), creds, measureBlog);
     site.items = applyCampaignAnalysis(prepared, measured);
 
     /*
@@ -594,4 +585,6 @@ async function main() {
   console.log(`\n스냅샷 → ${OUT_PATH}`);
 }
 
-main().catch((error) => { console.error('실패:', error.message); process.exit(1); });
+if (require.main === module) main().catch((error) => { console.error('실패:', error.message); process.exit(1); });
+
+module.exports = { createBlogMeasurement };
