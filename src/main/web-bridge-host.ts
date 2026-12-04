@@ -18,6 +18,7 @@ import { createBoardBridgeDeps } from './board-bridge-host';
 import { createBenchmarkTitleBridgeDeps } from './benchmark-title-bridge';
 import { createMyBlogBridgeDeps } from './my-blog-bridge-host';
 import { saveSessionCookies } from './affiliate-session-store';
+import { createAffiliateOperatorDeps } from './affiliate-operator-host';
 import { kinAnswerViaAgent, radarEvaluateViaAgent } from './inflow-agents';
 
 const WORKER_REPO = 'cd000242-sudo/leword-app';
@@ -60,6 +61,7 @@ export function startWebBridgeHost(): void {
       benchmarkTitles: createBenchmarkTitleBridgeDeps(),
       myBlog: createMyBlogBridgeDeps(),
       affiliateSession: saveSessionCookies,
+      affiliateOperator: createAffiliateOperatorDeps(),
       appVersion: app.getVersion(),
       getAgentStatuses: async () => {
         const providers = ['claude', 'codex', 'gemini', 'grok'] as const;

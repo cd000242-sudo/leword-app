@@ -25,6 +25,7 @@ import { handleHomefeedRoute, HOMEFEED_ROUTE_PREFIX, type HomefeedBridgeDeps } f
 import { handleBoardRoute, type BoardBridgeDeps } from './board-bridge-routes';
 import { handleMyBlogRoute, type MyBlogBridgeDeps } from './my-blog-bridge-routes';
 import { handleBenchmarkTitleRoute, type BenchmarkTitleBridgeDeps } from './benchmark-title-bridge';
+import { handleOperatorRoute, OPERATOR_PREFIX, officialOperatorOrigin, type AffiliateOperatorDeps } from './affiliate-operator-routes';
 
 export const WEB_BRIDGE_PORT = 47615;
 
@@ -54,6 +55,7 @@ export function originAllowed(origin: string): boolean {
 const MAX_BODY_BYTES = 32768;
 
 export interface WebBridgeDeps {
+  affiliateOperator?: AffiliateOperatorDeps;
   boards?: BoardBridgeDeps;
   /** 사이트 '내 블로그' 탭 — 네이버 로그인 상태·로그인 창 열기·내 블로그 체급 기록(2026-09-30). */
   myBlog?: MyBlogBridgeDeps;
@@ -238,8 +240,10 @@ export function createWebBridge(deps: WebBridgeDeps): http.Server {
     }
 
     if (req.method === 'OPTIONS') {
+      const operatorRoute = String(req.url || '').startsWith(OPERATOR_PREFIX);
+      if (operatorRoute && !officialOperatorOrigin(origin)) { json(res, 403, { ok: false }); return; }
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-      res.setHeader('Access-Control-Allow-Headers', 'content-type');
+      res.setHeader('Access-Control-Allow-Headers', operatorRoute ? 'content-type, x-leword-user' : 'content-type');
       // Chrome PNA — 공개 https 페이지가 로컬호스트에 접근할 때 요구한다.
       if (req.headers['access-control-request-private-network'] === 'true') {
         res.setHeader('Access-Control-Allow-Private-Network', 'true');
@@ -250,6 +254,11 @@ export function createWebBridge(deps: WebBridgeDeps): http.Server {
     }
 
     try {
+      if (String(req.url || '').startsWith(OPERATOR_PREFIX)) {
+        if (!deps.affiliateOperator) { json(res, 404, { ok: false }); return; }
+        await handleOperatorRoute(req, res, deps.affiliateOperator, { readBody, json });
+        return;
+      }
       /*
        * 제휴 세션 쿠키 수신 — 크롬 확장 출처(chrome-extension://)만. 사이트 출처도 거절한다:
        * 로그인 쿠키를 쓰는 통로라 방문한 웹페이지가 부리면 안 된다. 본문 상한 256KB.

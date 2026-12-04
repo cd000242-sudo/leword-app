@@ -77,7 +77,7 @@ const TARGETS = [
      * API(recommend-by-display-category)가 아예 안 불려 4건 채집에 그쳤다.
      * 스페이스 ID 는 사장님 계정 것 — 정산정보 응답에서 확인된 값이다.
      */
-    url: 'https://brandconnect.naver.com/876491907827712/affiliate/products',
+    url: `https://brandconnect.naver.com/${/^\d{1,32}$/.test(process.env.LEWORD_OPERATOR_BRAND_SPACE || '') ? process.env.LEWORD_OPERATOR_BRAND_SPACE : '876491907827712'}/affiliate/products`,
   },
 ];
 
@@ -113,8 +113,10 @@ async function loginMode() {
   const browser = await launch();
   for (const target of selectedTargets()) {
     const page = await browser.newPage();
-    await page.goto(target.url, { waitUntil: 'domcontentloaded', timeout: 60000 }).catch(() => {});
+    try { await page.goto(target.url, { waitUntil: 'domcontentloaded', timeout: 60000 }); }
+    catch (error) { await browser.close(); throw error; }
   }
+  console.log('[affiliate-login-opened]');
   console.log('');
   console.log(`열린 ${selectedTargets().map((target) => target.label).join(' · ')} 창에서 로그인하세요.`);
   console.log('로그인 상태로 캠페인 목록이 보이면 — 브라우저 창을 그냥 닫으세요.');

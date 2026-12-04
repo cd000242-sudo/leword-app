@@ -46,7 +46,7 @@ const KST_MS = 9 * 60 * 60 * 1000;
 const DIR = () => path.join(app.getPath('userData'), 'affiliate-local');
 const STATE = () => path.join(DIR(), 'state.json');
 /** 이 파일의 컴파일본(dist/src/main/handlers)에서 네 칸 위 — 개발은 레포, 설치판은 app.asar. */
-const APP_ROOT = () => path.resolve(__dirname, '..', '..', '..', '..');
+const APP_ROOT = () => app.getAppPath();
 
 type RunReason = 'manual' | 'scheduled';
 
@@ -64,6 +64,7 @@ interface LastRun {
 
 interface LocalState {
   lastRun: LastRun | null;
+  lastConnection?: { at: string; message: string };
 }
 
 let timer: NodeJS.Timeout | null = null;
@@ -128,7 +129,7 @@ function syncScripts(workDir: string): { ok: boolean; missing: string[] } {
 }
 
 /** 한 단계를 자식 프로세스로 돌리고 출력을 모은다. 비밀값이 섞일 수 있어 화면에는 골라 낸 줄만 보낸다. */
-function runStage(stage: AffiliateStage, workDir: string, extraEnv: Record<string, string>, showWindow = false): Promise<{ code: number | null; output: string }> {
+function runStage(stage: AffiliateStage, workDir: string, extraEnv: Record<string, string>, showWindow = false, loginOpened?: () => void): Promise<{ code: number | null; output: string }> {
   return new Promise((resolve) => {
     const scriptsDir = path.join(workDir, 'scripts');
     const child = spawn(process.execPath, ['-r', path.join(scriptsDir, 'app-script-shim.js'), stage.script, ...stage.args], {
@@ -154,6 +155,7 @@ function runStage(stage: AffiliateStage, workDir: string, extraEnv: Record<strin
     const collect = (chunk: Buffer) => {
       const text = decoder.write(chunk);
       output += text;
+      if (loginOpened && output.includes('[affiliate-login-opened]')) { loginOpened(); loginOpened = undefined; }
       for (const line of text.split('\n')) {
         const trimmed = line.trim();
         // 진행 줄만 고른다 — 설정 관리자가 키 길이·고객 번호를 찍으므로 원문을 통째로 넘기지 않는다.
@@ -170,11 +172,16 @@ function runStage(stage: AffiliateStage, workDir: string, extraEnv: Record<strin
 }
 
 /** Operator may keep the already authenticated dedicated profile outside the app cache. */
-function affiliateBrowserEnv(): Record<string, string> {
+type Platform = 'toss' | 'brandconnect';
+function affiliateBrowserEnv(platform?: Platform): Record<string, string> {
   const env: Record<string, string> = {};
   try {
     const settings = JSON.parse(fs.readFileSync(path.join(DIR(), 'settings.json'), 'utf8'));
-    if (typeof settings.profilePath === 'string' && path.isAbsolute(settings.profilePath) && fs.statSync(settings.profilePath).isDirectory()) {
+    if (typeof settings.spaceId === 'string' && /^\d{1,32}$/.test(settings.spaceId)) env.LEWORD_OPERATOR_BRAND_SPACE = settings.spaceId;
+    const adopted = platform && settings.platformProfiles?.[platform];
+    if (typeof adopted === 'string' && path.isAbsolute(adopted)) {
+      env.LEWORD_AFFILIATE_PROFILE_DIR = adopted;
+    } else if (typeof settings.profilePath === 'string' && path.isAbsolute(settings.profilePath) && fs.statSync(settings.profilePath).isDirectory()) {
       env.LEWORD_AFFILIATE_PROFILE_DIR = settings.profilePath;
     }
   } catch { /* New installs use their own dedicated profile. */ }
@@ -183,13 +190,82 @@ function affiliateBrowserEnv(): Record<string, string> {
   return env;
 }
 
+export function operatorCollectorState() {
+  const state = readState();
+  const at = [state.lastRun?.at, state.lastConnection?.at].filter(value => value && Number.isFinite(Date.parse(value))).sort().pop();
+  return { running, spaceId: affiliateBrowserEnv().LEWORD_OPERATOR_BRAND_SPACE || '', lastRunAt: at || null, message: state.lastConnection?.message || '' };
+}
+
+/** An attempted login must never log the currently scheduled account out. Promote only a measured, nonempty list. */
+export async function openOperatorPlatform(platform: Platform, spaceId?: string): Promise<string> {
+  if (running) throw new Error('collector_unavailable');
+  if (spaceId && (!/^\d{1,32}$/.test(spaceId) || platform !== 'brandconnect')) throw new Error('invalid_space');
+  const root = DIR();
+  const attempts = path.join(root, 'connections');
+  fs.mkdirSync(attempts, { recursive: true });
+  const work = fs.mkdtempSync(path.join(attempts, platform + '-'));
+  const profile = path.join(work, 'profile');
+  const env = { ...affiliateBrowserEnv(platform), LEWORD_AFFILIATE_PROFILE_DIR: profile,
+    ...(spaceId ? { LEWORD_OPERATOR_BRAND_SPACE: spaceId } : {}) };
+  const file = path.join(root, 'settings.json');
+  running = true;
+  return new Promise((resolve, reject) => {
+    let adopted = false;
+    let message = '새 계정에서 상품 목록을 확인하지 못했습니다. 기존 수집 계정을 유지합니다.';
+    void (async () => {
+      if (!syncScripts(work).ok) throw new Error('collector_unavailable');
+      const login = await runStage({ key: 'collect', label: '플랫폼 로그인', script: path.join(work, 'scripts', 'affiliate-campaigns.js'),
+        args: ['--login', '--sites=' + platform] }, work, env, true, () => resolve('로그인 후 창을 닫으면 상품을 수집해 게시합니다.'));
+      if (login.code !== 0) throw new Error('login_window_failed');
+      const plan = buildAffiliatePlan({ workDir: work, siteRepo: null });
+      const live = buildAffiliatePlan({ workDir: root, siteRepo: null }).snapshotFile;
+      await seedPublishedSnapshot(live);
+      fs.mkdirSync(path.dirname(plan.snapshotFile), { recursive: true });
+      if (fs.existsSync(live)) fs.copyFileSync(live, plan.snapshotFile);
+      const started = Date.now();
+      const collect = await runStage({ ...plan.stages[0], args: [...plan.stages[0].args, '--headless', '--sites=' + platform] }, work, env);
+      const snap = readSnapshot(plan.snapshotFile);
+      const site = snap?.sites?.[platform];
+      if (collect.code !== 0 || site?.status !== 'ready' || !(Date.parse(site.collectedAt) >= started) || !site.items?.length) throw new Error('collection_unverified');
+      const settings = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
+      if (spaceId) settings.spaceId = spaceId;
+      settings.platformProfiles = { ...settings.platformProfiles, [platform]: profile };
+      fs.writeFileSync(file + '.tmp', JSON.stringify(settings), { mode: 0o600 });
+      fs.renameSync(file + '.tmp', file);
+      adopted = true;
+      message = '새 계정에서 상품을 확인했습니다. 사이트 게시를 재시도해야 합니다.';
+      const enrichment = await runStage(plan.stages[1], work, env);
+      const ready = enrichment.code === 0 ? readSnapshot(plan.snapshotFile) || snap : snap;
+      const prior = readSnapshot(live);
+      const next = { ...prior, collectedAt: ready.collectedAt, checkedAt: ready.checkedAt, enrichedAt: ready.enrichedAt || prior?.enrichedAt,
+        sites: { ...prior?.sites, [platform]: ready.sites[platform] } };
+      fs.mkdirSync(path.dirname(live), { recursive: true });
+      fs.writeFileSync(live + '.tmp', JSON.stringify(next));
+      fs.renameSync(live + '.tmp', live);
+      const publication = await publishAffiliateSnapshot({ ...next, sites: { [platform]: next.sites[platform] } },
+        { enabled: isAffiliatePublishingEnabled(app.getPath('userData')) });
+      if (publicationSucceeded(publication)) message = `상품 ${site.items.length}개를 확인하고 사이트에 반영했습니다.`;
+    })().catch(reject).finally(() => {
+      writeState({ ...readState(), lastConnection: { at: new Date().toISOString(), message } });
+      say(message);
+      // Only the unique directory created for this attempt is disposable.
+      if (!adopted && path.dirname(path.resolve(work)) === path.resolve(attempts)) {
+        try { fs.rmSync(work, { recursive: true, force: true }); } catch { /* Chrome can briefly hold a closed profile. */ }
+      }
+      running = false;
+    });
+  });
+}
+
 /**
  * 크롬 확장이 보낸 쿠키를 수집기와 같은 프로필·같은 크롬에 넣는다(수집 직전).
  * 쿠키가 없거나 실패해도 기존 동작 그대로 — 회차를 막지 않는다. 쿠키 값은 로그에 안 남긴다.
  */
 async function injectSavedSession(): Promise<void> {
   try {
-    const cookies = loadSessionCookies();
+    let nativePlatforms: string[] = [];
+    try { nativePlatforms = Object.keys(JSON.parse(fs.readFileSync(path.join(DIR(), 'settings.json'), 'utf8')).platformProfiles || {}); } catch { /* first use */ }
+    const cookies = loadSessionCookies().filter(cookie => !nativePlatforms.includes(cookie.domain.replace(/^\./, '').endsWith('naver.com') ? 'brandconnect' : 'toss'));
     if (cookies.length === 0) return;
     const env = affiliateBrowserEnv();
     const profileDir = env.LEWORD_AFFILIATE_PROFILE_DIR || path.join(DIR(), 'tmp', 'affiliate-profile');
@@ -265,11 +341,18 @@ export async function runAffiliateCycle(reason: RunReason, options: { login?: bo
     const startedAt = Date.now();
     if (!login) await injectSavedSession();
     say(login ? '로그인 창을 엽니다 — 창에서 토스 · 브랜드커넥트에 로그인하면 이어서 받습니다' : '제휴 상품 받는 중…');
-    const collect = await runStage(
-      { ...plan.stages[0], args: [...plan.stages[0].args, login ? '--autoLogin' : '--headless'] },
-      workDir, plan.env as Record<string, string>, login,
-    );
-    const outcome = readAffiliateOutcome(collect.output);
+    const runs = [];
+    const configured = readSnapshot(path.join(workDir, 'settings.json'))?.platformProfiles;
+    const lanes: Platform[] = configured?.toss || configured?.brandconnect ? ['toss', 'brandconnect'] : [];
+    for (const platform of lanes.length ? lanes : [undefined]) {
+      runs.push(await runStage(
+        { ...plan.stages[0], args: [...plan.stages[0].args, login ? '--autoLogin' : '--headless', ...(platform ? ['--sites=' + platform] : [])] },
+        workDir, { ...plan.env, ...affiliateBrowserEnv(platform) }, login));
+    }
+    const outcomes = runs.map(run => readAffiliateOutcome(run.output));
+    const collect = { code: runs.every(run => run.code === 0) ? 0 : runs.some(run => run.code === 0 || run.code === 3) ? 3 : 1 };
+    const outcome = { sites: outcomes.flatMap(result => result.sites), needsLogin: outcomes.some(result => result.needsLogin),
+      collected: Object.assign({}, ...outcomes.map(result => result.collected)) };
 
     let message = '';
     let enriched = false;
@@ -302,7 +385,7 @@ export async function runAffiliateCycle(reason: RunReason, options: { login?: bo
       readyForPublication: collect.code === 0 && enriched,
     };
     const previous = readState().lastRun;
-    writeState({ lastRun: run });
+    writeState({ ...readState(), lastRun: run });
 
     if (outcome.needsLogin && JSON.stringify(previous?.needsLogin) !== JSON.stringify(outcome.sites)) {
       notify('제휴 로그인이 필요합니다', `${outcome.sites.join(' · ')} 목록을 못 받았습니다. 크롬에서 네이버·토스에 로그인돼 있고 LEWORD 세션 연결 확장이 켜져 있으면 자동으로 이어집니다. 그래도 안 되면 제휴 전용 수집 브라우저에서 다시 로그인해 주세요.`);
@@ -323,6 +406,10 @@ function isDue(state: LocalState, nowMs: number): boolean {
 export function startAffiliateScheduler(): void {
   if (timer) return;
   const tick = () => {
+    if (isAffiliatePublishingEnabled(app.getPath('userData'))) {
+      void import('../coupang-affiliate-board').then(({ refreshOperatorCoupangBoard }) => refreshOperatorCoupangBoard(app.getPath('userData')))
+        .catch(() => console.warn('[제휴 자동] 쿠팡 상품 갱신 실패'));
+    }
     if (running) return;
     const state = readState();
     if (!isDue(state, Date.now())) return;

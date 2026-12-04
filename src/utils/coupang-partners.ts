@@ -353,12 +353,12 @@ function mapHotProducts(data: any[], source: CoupangHotProduct['source']): Coupa
 /** 골드박스 — 쿠팡 오늘의 특가 상품 목록 (매일 갱신) */
 export async function fetchCoupangGoldbox(
   config: CoupangPartnersConfig,
-  options: { limit?: number } = {},
+  options: { limit?: number; fresh?: boolean } = {},
 ): Promise<CoupangHotProduct[]> {
   const limit = Math.min(Math.max(options.limit ?? 30, 1), 100);
   const cacheKey = `goldbox|${limit}`;
   const hit = hotProductCache.get(cacheKey);
-  if (hit && hit.expiresAt > Date.now()) return hit.result;
+  if (!options.fresh && hit && hit.expiresAt > Date.now()) return hit.result;
   const json = await fetchCoupangPartnersGet(
     `/v2/providers/affiliate_open_api/apis/openapi/v1/products/goldbox?limit=${limit}${config.subId ? `&subId=${encodeURIComponent(config.subId)}` : ''}`,
     config,

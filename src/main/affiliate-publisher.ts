@@ -22,7 +22,7 @@ export function isAffiliatePublishingEnabled(userData: string): boolean {
   } catch { return false; }
 }
 
-function runGh(args: string[], input?: string): Promise<string> {
+export function runAffiliateGh(args: string[], input?: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const child = spawn('gh', args, { windowsHide: true, shell: false, stdio: ['pipe', 'pipe', 'pipe'] });
     let output = '', error = '', bytes = 0;
@@ -41,7 +41,7 @@ function runGh(args: string[], input?: string): Promise<string> {
       clearTimeout(timer);
       if (bytes > MAX_BYTES * 2) return reject(new Error('github_response_too_large'));
       if (code === 0) return resolve(output);
-      reject(Object.assign(new Error('github_request_failed'), { status: /HTTP 409\b/.test(error) ? 409 : 0 }));
+      reject(Object.assign(new Error('github_request_failed'), { status: Number(error.match(/HTTP (404|409|422)\b/)?.[1] || 0) }));
     });
     child.stdin.end(input);
   });
@@ -180,7 +180,7 @@ export async function publishAppAffiliateSnapshot(raw: unknown, deps: AffiliateP
   if (!incoming || !Object.values(incoming.sites).some((s: any) => s.checkedAt && now - at(s.checkedAt) <= MAX_AGE_MS)) {
     return { status: 'skipped', reason: 'invalid_or_stale_snapshot' };
   }
-  const gh = deps.gh || runGh;
+  const gh = deps.gh || runAffiliateGh;
   const api = ['api', '--hostname', 'github.com'];
   try {
     for (let attempt = 0; attempt < 2; attempt++) {
