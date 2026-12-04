@@ -80,6 +80,14 @@ function initAppPaths() {
 }
 
 let keywordWindow: BrowserWindow | null = null;
+let startupAuthWindow: BrowserWindow | null = null;
+let transitioningFromAuth = false;
+
+function trackStartupAuthWindow(win: BrowserWindow): void {
+  startupAuthWindow = win;
+  setUpdaterLoginWindow(win);
+  win.once('closed', () => { if (startupAuthWindow === win) startupAuthWindow = null; });
+}
 
 function createKeywordWindow() {
   if (keywordWindow) {
@@ -469,7 +477,7 @@ async function showAutoLoginDialog(savedUserId: string, savedLicense: any): Prom
       },
     });
 
-    setUpdaterLoginWindow(autoLoginWin);
+    trackStartupAuthWindow(autoLoginWin);
 
     // 저장된 라이선스에서 기본 정보 추출 (서버 응답 전 표시용)
     const planRaw = String(savedLicense?.plan || savedLicense?.licenseType || '').toUpperCase();
@@ -510,7 +518,7 @@ async function showAutoLoginDialog(savedUserId: string, savedLicense: any): Prom
     <div class="subtitle">자동 로그인 진행 중</div>
     <div class="account-box">
       <div class="label">계정 ID</div>
-      <div class="value">${savedUserId}</div>
+      <div class="value"></div>
     </div>
     <div class="progress"><div class="progress-bar indeterminate" id="bar"></div></div>
     <div class="status" id="status">⏳ 서버 인증 중...</div>
@@ -528,6 +536,7 @@ async function showAutoLoginDialog(savedUserId: string, savedLicense: any): Prom
   const elLicGrade = document.getElementById('licGrade');
   const elLicDays = document.getElementById('licDays');
   const elRetry = document.getElementById('retryBtn');
+  ipcRenderer.once('auth:account', (_event, user) => { document.querySelector('.value').textContent = user; });
 
   function formatGrade(plan, isUnlimited) {
     if (isUnlimited) return '✨ 영구제 (LIFE)';
@@ -558,19 +567,18 @@ async function showAutoLoginDialog(savedUserId: string, savedLicense: any): Prom
           ? '제한 없이 모든 기능을 이용할 수 있습니다'
           : (daysLeft > 0 ? '남은 일수: ' + daysLeft + '일' : (daysLeft === 0 ? '오늘 만료됩니다!' : '만료됨'));
         elLicInfo.className = 'license-info show';
-        setTimeout(() => ipcRenderer.send('auto-login:done', { success: true }), 1800);
       } else {
         elBar.className = 'progress-bar';
         elBar.style.width = '100%';
         elBar.style.background = 'linear-gradient(90deg,#ef4444,#dc2626)';
-        elStatus.innerHTML = '<span class="err">❌ ' + (result?.message || '인증 실패') + '</span>';
+        elStatus.textContent = '❌ ' + (result?.message || '인증 실패');
         elRetry.className = 'retry-btn show';
-        elRetry.onclick = () => ipcRenderer.send('auto-login:done', { success: false, message: result?.message });
+        elRetry.onclick = () => ipcRenderer.send('auto-login:manual');
       }
     } catch (e) {
-      elStatus.innerHTML = '<span class="err">❌ 통신 오류: ' + (e?.message || e) + '</span>';
+      elStatus.textContent = '❌ 통신 오류: ' + (e?.message || e);
       elRetry.className = 'retry-btn show';
-      elRetry.onclick = () => ipcRenderer.send('auto-login:done', { success: false, message: 'IPC 오류' });
+      elRetry.onclick = () => ipcRenderer.send('auto-login:manual');
     }
   })();
 </script>
@@ -578,43 +586,37 @@ async function showAutoLoginDialog(savedUserId: string, savedLicense: any): Prom
 
     // ⚠️ 메인창 IPC 핸들러는 아직 등록 전 — 임시 핸들러 등록
     const { ipcMain } = require('electron');
-    if (ipcMain.listenerCount('auth:auto-login') === 0) {
-      ipcMain.handle('auth:auto-login', async () => {
-        try {
-          return await licenseManager.autoLogin();
-        } catch (e: any) {
-          return { success: false, message: e?.message || '자동 로그인 오류' };
-        }
-      });
-    }
-
-    autoLoginWin.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
-
-    // 결과 수신
-    const handler = (_evt: any, payload: { success: boolean; message?: string }) => {
-      ipcMain.removeListener('auto-login:done', handler);
+    let settled = false;
+    let verifying = false;
+    const controller = new AbortController();
+    const finish = (success: boolean, message?: string) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(watchdog);
+      controller.abort();
+      ipcMain.removeListener('auto-login:manual', manual);
       ipcMain.removeHandler('auth:auto-login');
-      try { autoLoginWin.close(); } catch {}
-      resolve({ success: payload.success, message: payload.message });
+      resolve({ success, message });
+      if (!autoLoginWin.isDestroyed()) autoLoginWin.close();
     };
-    ipcMain.on('auto-login:done', handler);
-
-    // 창 강제 닫기 시 실패로 처리
-    autoLoginWin.on('closed', () => {
-      ipcMain.removeListener('auto-login:done', handler);
-      try { ipcMain.removeHandler('auth:auto-login'); } catch {}
-      resolve({ success: false, message: '사용자가 자동 로그인을 취소함' });
+    const manual = (event: Electron.IpcMainEvent) => {
+      if (event.sender === autoLoginWin.webContents) finish(false, '수동 로그인');
+    };
+    const watchdog = setTimeout(() => finish(false, '인증 시간 초과'), licenseManager.LICENSE_REQUEST_TIMEOUT_MS + 5000);
+    ipcMain.on('auto-login:manual', manual);
+    ipcMain.handle('auth:auto-login', async (event: Electron.IpcMainInvokeEvent) => {
+      if (event.sender !== autoLoginWin.webContents || verifying) return { success: false };
+      verifying = true;
+      const result = await licenseManager.autoLogin(controller.signal);
+      if (settled || !result.success || !result.license) return { success: false, message: result.message };
+      const { plan, licenseType, isUnlimited, expiresAt } = result.license;
+      clearTimeout(watchdog);
+      setTimeout(() => finish(true), 1800);
+      return { success: true, license: { plan, licenseType, isUnlimited, expiresAt } };
     });
-
-    // 안전망: 15초 타임아웃
-    setTimeout(() => {
-      if (!autoLoginWin.isDestroyed()) {
-        try { autoLoginWin.close(); } catch {}
-        ipcMain.removeListener('auto-login:done', handler);
-        try { ipcMain.removeHandler('auth:auto-login'); } catch {}
-        resolve({ success: false, message: '인증 시간 초과' });
-      }
-    }, 15000).unref?.();
+    autoLoginWin.once('closed', () => finish(false, '자동 로그인 창 닫힘'));
+    autoLoginWin.webContents.once('did-finish-load', () => autoLoginWin.webContents.send('auth:account', savedUserId));
+    void autoLoginWin.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`).catch(() => finish(false, '인증 화면을 열지 못했습니다.'));
   });
 }
 
@@ -646,7 +648,7 @@ async function showLicenseInputDialog(): Promise<{ success: boolean; plan?: stri
     });
 
     // 🔥 updater 모듈에 로그인창 참조 등록 — 업데이트 발견 시 hide() 호출용
-    setUpdaterLoginWindow(licenseWindow);
+    trackStartupAuthWindow(licenseWindow);
 
     const licenseHtml = `
       <!DOCTYPE html>
@@ -655,7 +657,6 @@ async function showLicenseInputDialog(): Promise<{ success: boolean; plan?: stri
         <meta charset="UTF-8">
         <title>LEWORD 라이선스 인증</title>
         <style>
-          @import url('https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;600;700&family=Noto+Sans+KR:wght@300;400;500;600;700&display=swap');
           
           * {
             margin: 0;
@@ -911,12 +912,12 @@ async function showLicenseInputDialog(): Promise<{ success: boolean; plan?: stri
             
             <div class="input-group">
               <label>아이디</label>
-              <input type="text" id="user-id" placeholder="아이디를 입력하세요" value="${savedUserId}" />
+              <input type="text" id="user-id" placeholder="아이디를 입력하세요" />
             </div>
             
             <div class="input-group">
               <label>비밀번호</label>
-              <input type="password" id="user-password" placeholder="비밀번호를 입력하세요" value="${savedUserPassword}" />
+              <input type="password" id="user-password" placeholder="비밀번호를 입력하세요" />
             </div>
 
             <div class="input-group">
@@ -974,6 +975,10 @@ async function showLicenseInputDialog(): Promise<{ success: boolean; plan?: stri
           });
           
           const rememberCheckbox = document.getElementById('remember-me');
+          require('electron').ipcRenderer.once('license:prefill', (_event, id, password) => {
+            if (!userIdInput.value) userIdInput.value = id;
+            if (!userPasswordInput.value) userPasswordInput.value = password;
+          });
 
           submitBtn.addEventListener('click', () => {
             const userId = userIdInput.value.trim();
@@ -1047,9 +1052,6 @@ async function showLicenseInputDialog(): Promise<{ success: boolean; plan?: stri
                         '잠시 후 시작됩니다...' +
                       '</div>' +
                     '</div>';
-                  setTimeout(() => {
-                    ipcRenderer.send('license:auth-success', result);
-                  }, 2000);
                 } else {
                   // 실패 시 오류 메시지 표시
                   error.textContent = result.message || '인증에 실패했습니다. 다시 시도해주세요.';
@@ -1083,23 +1085,34 @@ async function showLicenseInputDialog(): Promise<{ success: boolean; plan?: stri
       </html>
     `;
 
-    licenseWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(licenseHtml)}`);
-
     let resolved = false;
+    let pending = false;
+    let controller: AbortController | undefined;
 
     // 인증 요청 핸들러 - 서버에서 검증 후 결과를 창으로 전송
-    const authHandler = async (_event: any, authData: any) => {
+    const authHandler = async (event: Electron.IpcMainEvent, authData: any) => {
+      if (event.sender !== licenseWindow.webContents || resolved || pending) return;
+      pending = true;
+      controller = new AbortController();
+      const timeout = setTimeout(() => controller?.abort(), licenseManager.LICENSE_REQUEST_TIMEOUT_MS);
       console.log('[LICENSE-DIALOG] 인증 요청 수신:', authData ? '있음' : '없음');
 
       try {
         // 서버에서 인증 검증
         console.log('[LICENSE-DIALOG] 서버 인증 시작...');
-        const result = await licenseManager.verifyAndSaveLicense(authData);
-        console.log('[LICENSE-DIALOG] 서버 인증 결과:', result);
+        const { userId, userPassword, licenseCode, rememberCredentials } = authData;
+        const result = await licenseManager.verifyAndSaveLicense({ userId, userPassword, licenseCode, rememberCredentials }, controller.signal);
 
         // 결과를 인증 창으로 전송
-        if (!licenseWindow.isDestroyed()) {
+        if (!resolved && !licenseWindow.isDestroyed()) {
           licenseWindow.webContents.send('license:auth-result', result);
+          if (result.success) {
+            resolved = true;
+            setTimeout(() => {
+              resolve(result);
+              if (!licenseWindow.isDestroyed()) licenseWindow.close();
+            }, 2000);
+          }
         }
       } catch (error: any) {
         console.error('[LICENSE-DIALOG] 인증 오류:', error);
@@ -1109,29 +1122,12 @@ async function showLicenseInputDialog(): Promise<{ success: boolean; plan?: stri
             message: error.message || '서버 연결에 실패했습니다. 인터넷 연결을 확인해주세요.'
           });
         }
-      }
-    };
-
-    // 인증 성공 핸들러 - 창 닫고 resolve
-    const successHandler = (_event: any, result: any) => {
-      console.log('[LICENSE-DIALOG] 인증 성공, 창 닫기');
-      if (resolved) return;
-      resolved = true;
-
-      ipcMain.removeListener('license:auth', authHandler);
-      ipcMain.removeListener('license:auth-success', successHandler);
-
-      resolve(result);
-
-      setTimeout(() => {
-        if (!licenseWindow.isDestroyed()) {
-          licenseWindow.close();
-        }
-      }, 100);
+      } finally { clearTimeout(timeout); pending = false; }
     };
 
     // 닫기 버튼 핸들러
-    const closeHandler = () => {
+    const closeHandler = (event: Electron.IpcMainEvent) => {
+      if (event.sender !== licenseWindow.webContents) return;
       console.log('[LICENSE-DIALOG] 닫기 버튼 클릭');
       if (!licenseWindow.isDestroyed()) {
         licenseWindow.close();
@@ -1139,19 +1135,22 @@ async function showLicenseInputDialog(): Promise<{ success: boolean; plan?: stri
     };
 
     ipcMain.on('license:auth', authHandler);
-    ipcMain.on('license:auth-success', successHandler);
     ipcMain.on('license:close', closeHandler);
 
     licenseWindow.on('closed', () => {
       console.log('[LICENSE-DIALOG] 창 closed 이벤트, resolved:', resolved);
       ipcMain.removeListener('license:auth', authHandler);
-      ipcMain.removeListener('license:auth-success', successHandler);
+      controller?.abort();
       ipcMain.removeListener('license:close', closeHandler);
       if (!resolved) {
         resolved = true;
         console.log('[LICENSE-DIALOG] 창이 먼저 닫힘 - null 반환');
         resolve(null);
       }
+    });
+    licenseWindow.webContents.once('did-finish-load', () => licenseWindow.webContents.send('license:prefill', savedUserId, savedUserPassword));
+    void licenseWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(licenseHtml)}`).catch(() => {
+      if (!licenseWindow.isDestroyed()) licenseWindow.close();
     });
   });
 }
@@ -1215,6 +1214,11 @@ if (!gotSingleInstanceLock) {
     console.log('[LEWORD] second-instance 이벤트');
     // v2.43.79: keywordWindow 없으면 큐잉
     if (!keywordWindow || keywordWindow.isDestroyed()) {
+      if (startupAuthWindow && !startupAuthWindow.isDestroyed() && !isUpdating()) {
+        if (startupAuthWindow.isMinimized()) startupAuthWindow.restore();
+        startupAuthWindow.show();
+        startupAuthWindow.focus();
+      }
       console.log('[LEWORD] keywordWindow 미생성 — pendingSecondInstance 큐잉');
       pendingSecondInstance.push({ argv, cwd });
       return;
@@ -1358,7 +1362,9 @@ app.whenReady().then(async () => {
   }
 
   await updateSplashStage('라이선스 확인 중...');
+  transitioningFromAuth = true;
   if (!(await checkLicense())) {
+    transitioningFromAuth = false;
     if (isUpdating()) {
       console.log('[LEWORD] update flow active; continue normal license handling');
     }
@@ -1409,6 +1415,7 @@ app.whenReady().then(async () => {
   // 키워드 마스터 창 열기
   await updateSplashStage('메인창 준비 중...');
   createKeywordWindow();
+  transitioningFromAuth = false;
 
   // v2.42.27: 시스템 트레이 (창 닫기 시 결과 보존 — 사용자 요청)
   createTray();
@@ -1549,6 +1556,8 @@ app.on('before-quit', (e) => {
 });
 
 app.on('window-all-closed', () => {
+  // Authentication cancellation explicitly quits. A temporary gap between the two windows must not.
+  if (transitioningFromAuth) return;
   // v2.42.27: 트레이로 hide만 한 상태에서는 'window-all-closed' 발생 안 함 (창은 살아있음)
   //   진짜 모두 destroy된 경우만 여기 도달
   if (stopNetworkMonitoring) {

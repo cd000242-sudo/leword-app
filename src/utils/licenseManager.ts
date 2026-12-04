@@ -10,6 +10,10 @@ const APP_ID = 'com.leword.keyword.master'; // LEWORD 앱 ID
 
 // Google Apps Script 서버 URL (admin-panel과 동일)
 const DEFAULT_LICENSE_SERVER_URL = 'https://script.google.com/macros/s/AKfycbxBOGkjVj4p-6XZ4SEFYKhW3FBmo5gt7Fv6djWhB1TljnDDmx_qlfZ4YdlJNohzIZ8NJw/exec';
+export const LICENSE_REQUEST_TIMEOUT_MS = 20000;
+const networkMessage = (signal: AbortSignal, error: any) => signal.aborted
+  ? '인증 서버 응답 시간이 초과되었습니다. 다시 시도해 주세요.'
+  : `서버 연결 실패: ${error?.message || '알 수 없는 오류'}`;
 
 // 영어 오류 메시지를 한글로 번역
 function translateErrorMessage(message: string): string {
@@ -132,6 +136,7 @@ export async function refreshLicenseFromServer(): Promise<{ success: boolean; li
     console.log('[LICENSE] 서버에 라이선스 정보 요청:', savedLicense.userId);
 
     const response = await fetch(DEFAULT_LICENSE_SERVER_URL, {
+      signal: AbortSignal.timeout(LICENSE_REQUEST_TIMEOUT_MS),
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -148,14 +153,12 @@ export async function refreshLicenseFromServer(): Promise<{ success: boolean; li
     }
 
     const result = JSON.parse(await response.text());
-    console.log('[LICENSE] 서버 응답:', result);
 
     if (!result.ok || !result.valid) {
       console.error('[LICENSE] 인증 실패:', result.error || result.message);
       return { success: false, message: result.error || result.message };
     }
 
-    console.log('[LICENSE] 서버 응답 전체:', JSON.stringify(result, null, 2));
 
     // 🔥 영구제 판단: expiresAt이 없거나 licenseType이 EX/unlimited/permanent인 경우
     const typeUpper = (result.licenseType || '').toUpperCase();
@@ -306,14 +309,14 @@ export async function logout(): Promise<{ success: boolean }> {
 /**
  * 자동로그인 — 저장된 credential 있으면 서버 재인증
  */
-export async function autoLogin(): Promise<{ success: boolean; license?: any; message?: string }> {
+export async function autoLogin(signal = AbortSignal.timeout(LICENSE_REQUEST_TIMEOUT_MS)): Promise<{ success: boolean; license?: any; message?: string }> {
   const creds = await loadCredentials();
   if (!creds || !creds.userId || !creds.userPassword) {
     return { success: false, message: '저장된 credential 없음' };
   }
   try {
     const deviceId = await getDeviceId();
-    const result = await verifyLicense('', deviceId, undefined, creds.userId, creds.userPassword);
+    const result = await verifyLicense('', deviceId, undefined, creds.userId, creds.userPassword, undefined, signal);
     if (result.valid && result.license) {
       // 메모리 캐시 업데이트 (password 포함)
       cachedLicense = { ...result.license, userPassword: creds.userPassword };
@@ -355,7 +358,8 @@ export async function verifyLicense(
   serverUrl?: string,
   userId?: string,
   userPassword?: string,
-  rememberCredentials?: boolean
+  rememberCredentials?: boolean,
+  signal = AbortSignal.timeout(LICENSE_REQUEST_TIMEOUT_MS)
 ): Promise<{ valid: boolean; message?: string; license?: any }> {
   const actualServerUrl = serverUrl || DEFAULT_LICENSE_SERVER_URL;
 
@@ -367,7 +371,7 @@ export async function verifyLicense(
     if (savedLicense && savedLicense.userId && savedLicense.userPassword) {
       console.log('[LICENSE] 저장된 인증 정보 발견:', savedLicense.userId);
       // 저장된 아이디/비밀번호로 재인증
-      return verifyLicense('', deviceId, actualServerUrl, savedLicense.userId, savedLicense.userPassword);
+      return verifyLicense('', deviceId, actualServerUrl, savedLicense.userId, savedLicense.userPassword, rememberCredentials, signal);
     } else {
       console.log('[LICENSE] 저장된 인증 정보 없음');
       return {
@@ -383,6 +387,7 @@ export async function verifyLicense(
 
     try {
       const response = await fetch(actualServerUrl, {
+        signal,
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -401,8 +406,7 @@ export async function verifyLicense(
       });
 
       if (!response.ok) {
-        const errorText = await response.text().catch(() => '응답 본문 읽기 실패');
-        console.error('[LICENSE] verify-credentials 실패:', errorText);
+        console.error('[LICENSE] verify-credentials 실패:', response.status);
         return {
           valid: false,
           message: `서버 검증 실패: ${response.status} ${response.statusText}`,
@@ -411,7 +415,6 @@ export async function verifyLicense(
 
       const responseText = await response.text();
       const result = JSON.parse(responseText);
-      console.log('[LICENSE] verify-credentials 결과:', result);
 
       if (!result.ok || !result.valid) {
         const errorMsg = result.error || result.message || '아이디 또는 비밀번호가 일치하지 않습니다.';
@@ -422,7 +425,6 @@ export async function verifyLicense(
       }
 
       console.log('[LICENSE] ✅ verify-credentials 인증 성공!');
-      console.log('[LICENSE] 서버 응답 전체:', JSON.stringify(result, null, 2));
 
       // 🔥 영구제 판단: expiresAt이 없거나 licenseType이 EX/unlimited/permanent인 경우
       const typeUpper = (result.licenseType || '').toUpperCase();
@@ -464,6 +466,7 @@ export async function verifyLicense(
       });
 
       // license 객체에 userPassword 를 포함해 전달 (saveLicense 가 꺼내서 암호화 저장)
+      signal.throwIfAborted();
       await saveLicense({ ...license, userPassword }, { rememberCredentials });
       return { valid: true, license };
 
@@ -471,7 +474,7 @@ export async function verifyLicense(
       console.error('[LICENSE] verify-credentials 에러:', error);
       return {
         valid: false,
-        message: `서버 연결 실패: ${error?.message || '알 수 없는 오류'}`,
+        message: networkMessage(signal, error),
       };
     }
   }
@@ -495,7 +498,6 @@ export async function verifyLicense(
     }
 
     console.log('[LICENSE] 라이선스 등록 시작:', {
-      licenseCode,
       userId,
       appId: APP_ID
     });
@@ -507,6 +509,7 @@ export async function verifyLicense(
     for (let i = 0; i < retries; i++) {
       try {
         const response = await fetch(actualServerUrl, {
+          signal,
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -523,13 +526,13 @@ export async function verifyLicense(
 
         // 429 에러 (Too Many Requests) 처리
         if (response.status === 429) {
+          if (i === retries - 1) return { valid: false, message: '인증 요청이 많습니다. 잠시 후 다시 시도해 주세요.' };
           console.log(`[LICENSE] 429 에러 - ${i + 1}/${retries} 재시도 중...`);
           await new Promise(resolve => setTimeout(resolve, 2000 * (i + 1)));
           continue;
         }
 
         if (!response.ok) {
-          const errorText = await response.text().catch(() => '');
           return {
             valid: false,
             message: `서버 검증 실패: ${response.status} ${response.statusText}`,
@@ -538,7 +541,6 @@ export async function verifyLicense(
 
         const responseText = await response.text();
         const result = JSON.parse(responseText);
-        console.log('[LICENSE] register 결과:', result);
 
         if (!result.ok) {
           const errorMsg = result.error || result.message || '라이선스 등록에 실패했습니다.';
@@ -549,7 +551,6 @@ export async function verifyLicense(
         }
 
         console.log('[LICENSE] ✅ 라이선스 등록 성공!');
-        console.log('[LICENSE] 서버 응답 전체:', JSON.stringify(result, null, 2));
 
         // 🔥 영구제 판단: expiresAt이 없거나 licenseType이 EX/unlimited/permanent인 경우
         const typeUpper = (result.licenseType || '').toUpperCase();
@@ -590,11 +591,13 @@ export async function verifyLicense(
           expiresAt: license.expiresAt
         });
 
+        signal.throwIfAborted();
         await saveLicense({ ...license, userPassword }, { rememberCredentials });
         return { valid: true, license };
 
       } catch (error: any) {
         lastError = error;
+        if (signal.aborted) return { valid: false, message: networkMessage(signal, error) };
         console.error(`[LICENSE] register 에러 (시도 ${i + 1}/${retries}):`, error);
         if (i < retries - 1) {
           await new Promise(resolve => setTimeout(resolve, 1000 * (i + 1)));
@@ -675,7 +678,7 @@ export async function verifyAndSaveLicense(authData: {
   userPassword?: string;
   serverUrl?: string;
   rememberCredentials?: boolean;
-}): Promise<{ success: boolean; plan?: string; isUnlimited?: boolean; message?: string }> {
+}, signal = AbortSignal.timeout(LICENSE_REQUEST_TIMEOUT_MS)): Promise<{ success: boolean; plan?: string; isUnlimited?: boolean; message?: string }> {
   const { licenseCode, userId, userPassword, serverUrl, rememberCredentials } = authData;
 
   const result = await verifyLicense(
@@ -684,7 +687,8 @@ export async function verifyAndSaveLicense(authData: {
     serverUrl || DEFAULT_LICENSE_SERVER_URL,
     userId,
     userPassword,
-    rememberCredentials
+    rememberCredentials,
+    signal
   );
 
   if (result.valid && result.license) {
