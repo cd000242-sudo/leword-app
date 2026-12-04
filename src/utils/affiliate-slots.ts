@@ -33,6 +33,7 @@ export interface SlotSeat {
 
 /** 화면이 읽는 형식 — 기존 slots 에 자리 판정만 더했다. */
 export interface AffiliateSlot {
+  measuredAt: string;
   keyword: string;
   volume: number;
   documentCount: number;
@@ -226,6 +227,7 @@ export function slotsFromSeats(
       || (a.seat.openSlot ?? 99) - (b.seat.openSlot ?? 99))
     .map(({ candidate, seat }) => ({
       keyword: candidate.keyword,
+      measuredAt: seat.measuredAt,
       volume: candidate.volume,
       documentCount: candidate.documentCount,
       ratio: Number((candidate.volume / Math.max(1, candidate.documentCount)).toFixed(4)),

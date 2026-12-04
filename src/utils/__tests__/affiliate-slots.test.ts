@@ -168,6 +168,7 @@ describe('막힌 상품의 자리 넓히기', () => {
     expect(slots[0].keyword).toBe('구강세정기 추천');
     // 화면이 이미 읽고 있는 형식(keyword · volume · documentCount · ratio)을 그대로 유지한다.
     expect(slots[0].volume).toBe(1200);
+    expect(slots[0].measuredAt).toBe('2026-09-17T01:00:00Z');
     expect(slots[0].documentCount).toBe(30000);
     expect(slots[0].ratio).toBeCloseTo(0.04, 3);
     // 무엇을 보고 골랐는지 화면이 말할 수 있게 자리 판정도 함께 싣는다.

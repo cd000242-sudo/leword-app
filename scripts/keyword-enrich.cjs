@@ -16,6 +16,7 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
+const { gradeOf: affiliateGoldenGrade } = require('./affiliate-golden-keywords.cjs');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const TREND_TTL_MS = 3 * DAY_MS;
@@ -57,7 +58,11 @@ function collectItems(sources, { homefeedGuides = null } = {}) {
     const query = clean(row.query, 60);
     if (!query) return;
     const prev = byQuery.get(query);
-    if (prev) { if (!prev.kinds.includes(kind)) prev.kinds.push(kind); return; }
+    if (prev) {
+      if (!prev.kinds.includes(kind)) prev.kinds.push(kind);
+      if (row.affiliateGolden) prev.affiliateGolden = true;
+      return;
+    }
     byQuery.set(query, { ...row, query, kinds: [kind] });
   };
   for (const [kind, json] of sources) {
@@ -91,10 +96,15 @@ function collectItems(sources, { homefeedGuides = null } = {}) {
       // 월 100 이상으로 잰 검색어만 — 사이트가 황금비로 줄 세우는 그 하한이다. 니즈 · 상품명 · 근거 검색어 중 무엇이든 사이트가 고른 말과 맞게.
       const sites = json.sites && typeof json.sites === 'object' ? Object.values(json.sites) : [];
       for (const item of sites.flatMap((s) => (s && Array.isArray(s.items) ? s.items : []))) {
-        const pairs = [[item.needKeyword, item.needVolume], [item.keyword, item.searchVolume],
-          ...(Array.isArray(item.keywordEvidence) ? item.keywordEvidence.map((e) => [e && e.query, e && e.monthlySearches]) : [])];
-        for (const [query, volume] of pairs) {
-          if (typeof volume === 'number' && volume >= 100) add('affiliate', { query, title: clean(item.name, 200), category: '', suggestions: [], sourceTitles: [], noGuide: true });
+        if (!item) continue;
+        const pairs = [[item.needKeyword, item.needVolume, item.needDocs], [item.keyword || item.name, item.searchVolume, item.documentCount],
+          ...(Array.isArray(item.keywordEvidence) ? item.keywordEvidence.map(e => [e?.query, e?.monthlySearches, e?.documentCount]) : []),
+          ...(Array.isArray(item.slots) ? item.slots.map(s => [s?.keyword, s?.volume, s?.documentCount]) : [])];
+        for (const [query, volume, docs] of pairs) {
+          if (Number.isFinite(volume) && volume >= 100) add('affiliate', {
+            query, title: clean(item.name, 200), category: '', suggestions: [], sourceTitles: [], noGuide: true,
+            affiliateGolden: Boolean(affiliateGoldenGrade(volume, docs)),
+          });
         }
       }
     }
@@ -115,16 +125,21 @@ function collectItems(sources, { homefeedGuides = null } = {}) {
 /** 이번 회차에 잴 것 — 각 상한까지, 판 순서대로. */
 function planEnrich(items, store, nowMs, { trendMax, measureMax, guideMax, rules }) {
   const entries = (store && store.entries) || {};
-  const trend = []; const measure = []; const guide = [];
+  const due = []; const measure = []; const guide = [];
   for (const item of items) {
     const e = entries[item.query] || {};
     const trendTtl = e.demand && e.demand.verdict === 'unknown' ? UNKNOWN_TTL_MS : TREND_TTL_MS;
     const missed = age(e.demandMissAt, nowMs) < MISS_TTL_MS;
-    if (!(e.demand && age(e.demandAt, nowMs) < trendTtl) && !missed && trend.length < trendMax) trend.push(item.query);
+    if (!(e.demand && age(e.demandAt, nowMs) < trendTtl) && !missed) due.push(item);
     // 홈판 추천 카드도 잰다(2026-10-27 비평 3번) — 카드 키워드 줄이 '노릴 검색어 · 월 검색량 · 블로그 문서'를 실측으로 보여 준다. 시즌 검색어가 앞 순서다.
     if ((item.kinds.includes('seasonal') || item.kinds.includes('homefeed')) && !(e.measure && age(e.measureAt, nowMs) < MEASURE_TTL_MS) && measure.length < measureMax) measure.push(item.query);
     if (!item.noGuide && !(e.rules === rules && age(e.guideAt, nowMs) < GUIDE_TTL_MS) && guide.length < guideMax) guide.push(item);
   }
+  // 제휴는 파일 순서상 늘 맨 뒤다. 한도의 1/5까지 황금 상품 검색어를 먼저 재고 남은 자리는 기존 판 순서로 채운다.
+  const limit = Math.max(0, Math.floor(trendMax));
+  const priority = due.filter(item => item.affiliateGolden).slice(0, Math.ceil(limit / 5));
+  const first = new Set(priority.map(item => item.query));
+  const trend = [...priority, ...due.filter(item => !first.has(item.query))].slice(0, limit).map(item => item.query);
   return { trend, measure, guide };
 }
 

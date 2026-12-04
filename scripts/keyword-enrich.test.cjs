@@ -145,3 +145,31 @@ test('제휴 판은 월 100 이상으로 잰 검색어(니즈 · 상품명 · �
   assert.equal(plan.trend.length, 3);
   assert.deepEqual([plan.measure, plan.guide], [[], []]);
 });
+
+test('제휴 상품의 황금 검색어는 같은 검색어의 검색량·문서수로 정하고 예산 안에서 추이를 먼저 잰다', () => {
+  const items = ke.collectItems([
+    ['issue', { rows: ['실시간1', '실시간2', '실시간3'].map(keyword => ({ keyword })) }],
+    ['affiliate', { sites: { toss: { items: [{
+      keyword: '상품명', searchVolume: 1000, documentCount: 2500,
+      needKeyword: '실시간3', needVolume: 1200, needDocs: 1200,
+      slots: [null, { keyword: '정면 자리', volume: 1200, documentCount: 120 }],
+      keywordEvidence: [{ query: '실시간3', monthlySearches: 1200, documentCount: 0 }],
+    }] } } }],
+  ]);
+  const options = { trendMax: 2, measureMax: 0, guideMax: 0, rules: 'r' };
+  assert.deepEqual(ke.planEnrich(items, {}, NOW, options).trend, ['정면 자리', '실시간1']);
+  const cached = { entries: { '정면 자리': { demand: { verdict: 'steady' }, demandAt: new Date(NOW).toISOString() } } };
+  assert.deepEqual(ke.planEnrich(items, cached, NOW, options).trend, ['실시간1', '실시간2']);
+});
+
+test('앞서 다른 판에 들어온 검색어도 제휴 황금 근거가 나중에 붙으면 중복 없이 먼저 잰다', () => {
+  const items = ke.collectItems([
+    ['issue', { rows: [{ keyword: '먼저 나온 글' }, { keyword: '공통 검색어' }] }],
+    ['affiliate', { sites: { brandconnect: { items: [
+      { name: '상품', keyword: '공통 검색어', searchVolume: 100, documentCount: 99 },
+    ] } } }],
+  ]);
+  const plan = ke.planEnrich(items, {}, NOW, { trendMax: 1, measureMax: 0, guideMax: 5, rules: 'r' });
+  assert.deepEqual(plan.trend, ['공통 검색어']);
+  assert.deepEqual(plan.guide.map(item => item.query), ['먼저 나온 글', '공통 검색어']);
+});
