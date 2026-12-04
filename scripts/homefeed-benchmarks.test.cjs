@@ -184,6 +184,9 @@ test('일반어로만 · 구체어 하나로만 겹치면 다른 소재다(188�
     ['공룡 얼굴 복원도 근황.jpg', '요즘 2030 여자들이 목숨건다는 동안 얼굴 포인트'],
     ['한채영 미모는 회춘했는데... 아쉬운 패션 스타일 근황', '순간 ‘지디인 줄’.. 살 붙고 확 달라진 연예인 공항패션'],
     ['전지현 맞아? 민낯→란제리룩 반전 생로랑 패션 스타일', '쌩얼로 등장... 레전드 찍은 오늘자 전지현 공항 패션'],
+    // 2026-12-04 customer report: a card about one actress's short cut showed 20 titles about another singer.
+    // The two posts shared only "머리" (inside "앞머리") and "어울리" — a body part and an opinion verb, not a subject.
+    ['"의외로 너무 잘 어울리는데?"..긴 머리보다 숏컷이 잘 어울린 30대 여배우', '카리나는 앞머리 없는게 잘 어울리는 이유'],
   ];
   for (const [a, b] of pairs) assert.equal(core.buildCandidates([other('a', a), other('bb', b)], now).length, 2, `${a} / ${b}`);
 });
@@ -191,6 +194,7 @@ test('구체어가 둘 겹치면 일반어가 섞여도 같은 소재다', () =>
   const pairs = [
     ['전지현 생로랑 파리 패션쇼 착장 공개', '쌩얼로 등장... 전지현 생로랑 공항 패션'],
     ['왜 슬슬 기어나와... 제발 유행 안 됐으면 하는 2000년대 패션', '패션은 돌고 돈다지만... 제발 다시 유행 안했으면 하는 2000년대 룩'],
+    ['SNS 난리 난 산타걸 카리나, 앞머리 하나로 이렇게 달라진다고?', '카리나는 앞머리 없는게 잘 어울리는 이유'],
   ];
   for (const [a, b] of pairs) assert.equal(core.buildCandidates([other('a', a), other('bb', b)], now).length, 1, `${a} / ${b}`);
 });
