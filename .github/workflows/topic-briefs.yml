@@ -90,6 +90,9 @@ jobs:
           cache: npm
 
       - name: npm ci (행업 방어)
+        env:
+          # 정기판은 원격 실측을 쓴다. 로컬 실측을 직접 선택할 때만 Chromium을 설치한다.
+          PUPPETEER_SKIP_DOWNLOAD: ${{ inputs.serp == 'local' && 'false' || 'true' }}
         run: |
           for i in 1 2 3; do
             timeout 600 npm ci && exit 0

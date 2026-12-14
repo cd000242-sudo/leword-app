@@ -10,6 +10,11 @@ const root = path.join(__dirname, '..', '..', '..');
 const workflow = fs.readFileSync(path.join(root, '.github', 'workflows', 'topic-briefs.yml'), 'utf8');
 
 describe('오늘의 글감 워크플로', () => {
+    it('정기 생성은 사용하지 않는 Chromium 설치를 생략하고 수동 local 모드는 유지한다', () => {
+        const install = workflow.slice(workflow.indexOf('- name: npm ci'), workflow.indexOf('- name: 필수 시크릿 확인'));
+        expect(install).toContain("PUPPETEER_SKIP_DOWNLOAD: ${{ inputs.serp == 'local' && 'false' || 'true' }}");
+        expect(install).toContain('timeout 600 npm ci');
+    });
     it('회차마다 예약을 세 번 건다 — 아침·오후·저녁 각 3틱. 먼저 도는 하나만 일한다', () => {
         // :23 으로 옮긴 뒤에도 09-09 09:23 예약이 13:47 에 돌았고(4.4시간), 21:23·03:23 은 아예 안 돌았다.
         // 늦으면 회차 이름까지 밀려 아침이 통째로 빈다 — 그래서 한 회차에 예약을 여러 번 건다.
