@@ -10,6 +10,12 @@ const guide = () => ({version:1,direction:'신청 방식을 먼저 설명하고 
 const draft = () => ({title:'소상공인 지원금 신청 방식 확인',timing:'NOW',types:['정보형'],primaryIntent:'신청 방식 확인',value:facts[0].snippet,experience:'',differentiation:'신청 방식부터 확인',coreKeyword:'소상공인 지원금',keywords:['소상공인 지원금'],factIds:['f1'],writingGuide:guide()});
 
 describe('source-backed compact writing guide', () => {
+  it('홈판은 실제 독자의 질문으로도 시작할 수 있고 근거가 없는 숫자는 걸러낸다', () => {
+    const homeTitles = ['온라인으로 신청할까? 소상공인 지원금 신청 방법', '소상공인 지원금 999만원, 누구나 받을 수 있을까?'];
+    const result = validateWritingGuide({ ...guide(), homeTitles }, facts, now, '소상공인 지원금');
+    expect(result.guide?.homeTitles).toEqual(homeTitles.slice(0, 1));
+    expect(result.issues).toHaveLength(1);
+  });
   it('preserves a factual editorial quoted hook and exact source capture instructions', () => {
     const result = validateWritingGuide(guide(), facts, now, '소상공인 지원금');
     expect(result.issues).toEqual([]);
@@ -37,7 +43,8 @@ describe('source-backed compact writing guide', () => {
     expect(buildBriefPrompt('지원금·복지',facts,now,5)).toContain('writingGuide');
     expect(buildBriefPrompt('지원금·복지',facts,now,5)).toContain(facts[0].link);
     const example = buildBriefPrompt('지원금·복지',facts,now,5).split('\n').find(line => line.startsWith('{"title":'))!;
-    expect(JSON.parse(example).writingGuide.homeTitles[0]).toContain('"핵심 후킹 문구"');
+    expect(JSON.parse(example).writingGuide.homeTitles[0]).toContain('?');
+    expect(buildBriefPrompt('지원금·복지',facts,now,5)).toContain('첫 문단');
     const review = JSON.parse(buildTopicBriefReviewPrompt([result],facts).split('\n').pop()!);
     expect(review.briefs[0].writingGuide.images[0].url).toBe(facts[0].link);
     const board:any = publicBoard('topic-briefs',{builtAt:now.toISOString(),briefs:[{...result,documentCount:123,documentCountMeasuredAt:now.toISOString(),writingGuide:{...result.writingGuide,secret:'SECRET'}}]},now.getTime());

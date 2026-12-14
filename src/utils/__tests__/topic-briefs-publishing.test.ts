@@ -20,7 +20,7 @@ const facts = ['f1', 'f2'].map((id) => ({ id, field: '건강', title: '가을 �
 // 검색어·의도를 모두 다르게 — 창고 회차와 같은 근거 링크+의도면 이번 글감이 중복(eventKey)으로 걸러진다.
 const shelfRound = (day: string, slot: string, keyword: string) => ({ day, slot, builtAt: `${day}T03:00:00.000Z`, briefs: [{ ...draft, title: `${keyword} 정리`, field: '건강', coreKeyword: keyword, keywords: [keyword], primaryIntent: `${keyword} 안내`, facts }] });
 
-async function runScript(options: { previousCount?: number; fail?: boolean; noFacts?: boolean; claudeProse?: boolean; shelf?: boolean; provider?: string; appPublished?: boolean } = {}) {
+async function runScript(options: { previousCount?: number; fail?: boolean; noFacts?: boolean; claudeProse?: boolean; shelf?: boolean; provider?: string; appPublished?: boolean; board?: object; manual?: boolean } = {}) {
   const writes = vi.fn();
   const exit = vi.fn();
   const errors = vi.fn();
@@ -29,17 +29,19 @@ async function runScript(options: { previousCount?: number; fail?: boolean; noFa
   const codex = vi.fn(async () => { throw new Error('not_installed'); });
   const gemini = vi.fn(async () => { if (options.fail) throw new Error('503 unavailable'); return JSON.stringify([draft]); });
   const createChain = vi.fn(() => [{ provider: 'claude', run: claude }, { provider: 'codex', run: codex }, { provider: 'gemini', run: gemini }]);
-  const previous = options.shelf
+  const previous = options.board || (options.shelf
     // 7일 창고: 8일 전 회차는 버리고, 3일 전 회차는 남는다. 오늘(09-13) 회차는 아직 없다.
     ? { rounds: [shelfRound('2026-09-05', '오후', '여덟날전 검색어'), shelfRound('2026-09-10', '오후', '사흘전 검색어')] }
-    : options.previousCount == null ? null : { rounds: [{ slot: '아침', builtAt: DAY.toISOString(), briefs: Array.from({length:options.previousCount || 0}, (_, i) => ({...draft,field:'건강',coreKeyword:'기존 검색어 '+i,facts})) }] };
-  if (previous && options.appPublished) Object.assign(previous, { publicationSource: 'app', day: '2026-09-13', slot: '아침', builtAt: DAY.toISOString(), briefs: previous.rounds[0].briefs });
+    : options.previousCount == null ? null : { rounds: [{ slot: '아침', builtAt: DAY.toISOString(), briefs: Array.from({length:options.previousCount || 0}, (_, i) => ({...draft,field:'건강',coreKeyword:'기존 검색어 '+i,facts})) }] });
+  if (previous && 'rounds' in previous && options.appPublished) Object.assign(previous, { publicationSource: 'app', day: '2026-09-13', slot: '아침', builtAt: DAY.toISOString(), briefs: (previous.rounds as { briefs: unknown[] }[])[0].briefs });
   const mocks: Record<string, unknown> = {
     'ts-node/register/transpile-only': {},
     './load-project-env': { loadProjectEnv() {} },
     fs: { existsSync: () => !!previous, readFileSync: () => JSON.stringify(previous), mkdirSync() {}, writeFileSync: writes },
     path,
-    '../src/utils/topic-briefs': { ...briefs, kstToday: (date?: Date) => date ? briefs.kstToday(date) : DAY, BRIEF_FIELDS: [{ field: '건강', queries: ['건강'] }], toFactCards: () => options.noFacts ? [] : facts },
+    '../src/utils/topic-briefs': { ...briefs, kstToday: (date?: Date) => date ? briefs.kstToday(date) : options.board && 'day' in options.board && options.board.day === '2026-09-14' ? new Date('2026-09-14T05:00:00Z') : DAY,
+      scheduledRound: () => ({ day: '2026-09-13', slot: '아침' }),
+      BRIEF_FIELDS: [{ field: '건강', queries: ['건강'] }], toFactCards: () => options.noFacts ? [] : facts },
     '../src/utils/naver-api-hub': { naverApiFetch: news },
     './topic-briefs-news.cjs': newsFetcherModule,
     '../src/utils/environment-manager': { EnvironmentManager: { getInstance: () => ({ getConfig: () => ({ naverClientId: 'fixture-id', naverClientSecret: 'fixture-secret' }) }) } },
@@ -62,8 +64,9 @@ async function runScript(options: { previousCount?: number; fail?: boolean; noFa
   };
   const script = fs.readFileSync(path.resolve(__dirname, '../../../scripts/topic-briefs.js'), 'utf8');
   await vm.runInNewContext(script, {
+    URL,
     require: (name: string) => { if (!(name in mocks)) throw new Error(`Unexpected dependency: ${name}`); return mocks[name]; },
-    process: { argv: ['node', 'script', '--serp=none', '--carry=previous.json', '--skipIfSlotDone=true', ...(options.provider ? [`--provider=${options.provider}`] : [])], env: {}, exit },
+    process: { argv: ['node', 'script', '--serp=none', '--carry=previous.json', '--skipIfSlotDone=' + !options.manual, ...(options.provider ? [`--provider=${options.provider}`] : [])], env: {}, exit },
     console: { log() {}, error: errors },
     setTimeout: (done: () => void) => { done(); return 0; },
   });
@@ -71,6 +74,34 @@ async function runScript(options: { previousCount?: number; fail?: boolean; noFa
 }
 
 describe('오늘의 글감 발행 경로', () => {
+  const morning = shelfRound('2026-09-13', '아침', '아침 글감');
+  const evening = { ...shelfRound('2026-09-13', '저녁', '저녁 글감'), builtAt: '2026-09-13T09:00:00Z' };
+  const recoveredBoard = { ...evening, publicationSource: 'app', rounds: [morning, evening] };
+  it('늦은 예약은 앱이 이미 공개한 아침 회차와 다음 날짜의 정상 공개판을 보호한다', async () => {
+    for (const board of [recoveredBoard, shelfRound('2026-09-14', '아침', '다음 날')]) {
+      const r = await runScript({ board });
+      expect(r.news).not.toHaveBeenCalled();
+      expect(r.createChain).not.toHaveBeenCalled();
+      expect(r.exit).not.toHaveBeenCalledWith(1);
+      expect(r.writes).not.toHaveBeenCalled();
+    }
+  });
+  it('빈 회차, 잘못된 자료, 수동 재생성은 비용 단계에 정상 진입한다', async () => {
+    for (const broken of [{ ...morning, briefs: [] }, { ...morning, builtAt: '2099-01-01' },
+      { ...morning, briefs: [{ ...draft, facts: [] }] }, { ...morning, day: '2026-09-12' },
+      { ...morning, builtAt:'2026-09-11T03:00:00Z' }, { ...morning, briefs:[{ ...draft, facts:[{link:'https://'}] }] }]) {
+      const r = await runScript({ board: { ...recoveredBoard, rounds: [broken, evening] } });
+      expect(r.news).toHaveBeenCalled();
+    }
+    expect((await runScript({ board: recoveredBoard, manual: true })).news).toHaveBeenCalled();
+  });
+  it('빠진 아침 회차를 보충할 때 최신 저녁판과 공개 시각은 유지한다', async () => {
+    const r = await runScript({ board: { ...recoveredBoard, rounds:[evening] } });
+    expect(r.writes).toHaveBeenCalledOnce();
+    const saved = JSON.parse(r.writes.mock.calls[0][1]);
+    expect(saved).toMatchObject({ ...evening, publicationSource:'app' });
+    expect(saved.rounds.map((round: any) => round.slot)).toEqual(['아침','저녁']);
+  });
   it('does not rerun hosted AI after an operator app publishes a nonempty partial edition', async () => {
     const recovered = await runScript({ previousCount: 33, appPublished: true });
     expect(recovered.news).not.toHaveBeenCalled();

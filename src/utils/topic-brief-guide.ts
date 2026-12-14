@@ -45,7 +45,8 @@ export function validateWritingGuide(raw: unknown, facts: FactCard[], anchor: Da
   });
   const homeTitles = list(input.homeTitles, '홈판 제목', 3, 80).filter(title => {
     if (/^["“][^"”]{2,32}["”]\s*\S/.test(title)) return true;
-    issues.push('홈판 제목 앞부분의 따옴표 후킹 문구를 확인해야 합니다.'); return false;
+    if (!/^["“]/.test(title) && title.length >= 8 && (!coreKeyword || title.replace(/\s/g, '').includes(coreKeyword.replace(/\s/g, '')))) return true;
+    issues.push('홈판 제목에서 글감의 대상과 질문을 확인해야 합니다.'); return false;
   });
   const relatedTerms = list(input.relatedTerms, '함께 넣을 말', 8, 60);
   const images: BriefWritingGuide['images'] = [];

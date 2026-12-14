@@ -43,7 +43,6 @@ const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 async function main() {
   const provider = arg('provider', process.env.LEWORD_BRIEF_PROVIDER || '');
   if (provider && !['claude', 'codex', 'gemini', 'grok'].includes(provider)) throw new Error('지원하지 않는 생성 엔진입니다.');
-  const AGENT_CHAIN = createDefaultAgentChain({ claudeModel: 'opus', preferredProvider: provider });
   const outPath = path.resolve(arg('out', 'topic-briefs.json'));
   const perField = Math.min(4, Math.max(1, Number(arg('perField')) || 4));
   const requestedFields = arg('fields').split('|').filter(Boolean);
@@ -97,16 +96,41 @@ async function main() {
   const shelfRounds = recentRounds(carried && Array.isArray(carried.rounds) ? carried.rounds : [], today, SHELF_DAYS);
   const priorRounds = todaysRounds(shelfRounds, today);
 
-  // The operator app has already recovered this edition. A partial measured
-  // edition remains partial; do not burn the exhausted hosted chain replacing it.
-  const appEditionPublished = carried?.publicationSource === 'app'
-    && isSameRound(carried, { day, slot })
-    && Number.isFinite(Date.parse(carried.builtAt))
-    && Date.parse(carried.builtAt) <= Date.now() + 300_000
-    && Array.isArray(carried.briefs) && carried.briefs.some(b => b?.coreKeyword && b?.title && b?.facts?.length);
-  if (arg('skipIfSlotDone') === 'true' && appEditionPublished) {
-    console.log(`${day} ${slot} 회차는 운영자 앱 결과 ${carried.briefs.length}개가 발행돼 있습니다. 생성 시각과 실제 개수를 유지합니다.`);
-    return;
+  // 늦게 실행된 아침 예약 시점에는 앱이 이미 저녁까지 올렸을 수 있다.
+  // 최상단은 최신 회차이고, 이전 회차는 rounds 안에만 남는다.
+  const slots = ['아침', '오후', '저녁'];
+  const present = value => typeof value === 'string' && value.trim();
+  const hasSource = fact => {
+    try {
+      const url = new URL(fact?.link);
+      return /^https?:$/.test(url.protocol) && !url.username && !url.password;
+    } catch { return false; }
+  };
+  const published = round => {
+    const at = Date.parse(round?.builtAt);
+    if (!Number.isFinite(at) || at > Date.now() + 300_000 || !slots.includes(round.slot)) return false;
+    const builtDay = kstToday(new Date(at)).toISOString().slice(0, 10);
+    const date = round.day ?? builtDay;
+    const dateAt = Date.parse(date + 'T00:00:00Z');
+    return Number.isFinite(dateAt) && new Date(dateAt).toISOString().slice(0, 10) === date
+      && date <= builtDay && Date.parse(builtDay) - dateAt <= 7 * 86400000
+      && Array.isArray(round.briefs) && round.briefs.some(b => present(b?.coreKeyword) && present(b?.title)
+        && Array.isArray(b.facts) && b.facts.some(hasSource));
+  };
+  const latestValid = published(carried) && /^\d{4}-\d{2}-\d{2}$/.test(carried.day);
+  const laterSlot = latestValid && carried.day === day && slots.indexOf(carried.slot) > slots.indexOf(slot);
+  if (arg('skipIfSlotDone') === 'true') {
+    // 과거 날짜로 창고를 다시 만들면 이후 날짜의 공개 자료가 잘린다.
+    if (latestValid && carried.day > day && carried.day <= clockToday.toISOString().slice(0, 10)) {
+      console.log(`${day} ${slot} 예약보다 최신 날짜의 공개판을 유지합니다.`);
+      return;
+    }
+    const recovered = carried?.publicationSource === 'app' && (published(carried) && isSameRound(carried, { day, slot })
+      ? carried : laterSlot && priorRounds.find(r => isSameRound(r, { day, slot }) && published(r)));
+    if (recovered) {
+      console.log(`${day} ${slot} 회차는 운영자 앱 공개판에 ${recovered.briefs.length}개가 있습니다. 생성 시각과 실제 개수를 유지합니다.`);
+      return;
+    }
   }
 
   /*
@@ -124,6 +148,7 @@ async function main() {
     return;
   }
 
+  const AGENT_CHAIN = createDefaultAgentChain({ claudeModel: 'opus', preferredProvider: provider });
   const manager = typeof EnvironmentManager.getInstance === 'function' ? EnvironmentManager.getInstance() : new EnvironmentManager();
   const cfg = manager.getConfig();
   const openApi = { clientId: cfg.naverClientId || process.env.NAVER_CLIENT_ID || '', clientSecret: cfg.naverClientSecret || process.env.NAVER_CLIENT_SECRET || '' };
@@ -332,7 +357,17 @@ async function main() {
     return;
   }
   // 같은 날 같은 회차 이름이 이미 있으면(수동 재실행) 그 자리를 갈아끼운다. 창고는 분야별 상한으로 자른다.
-  const rounds = pruneBriefShelf([...olderRounds.map(normalizeBriefBoard), thisRound], SHELF_PER_FIELD_CAP);
+  const retained = olderRounds.map(normalizeBriefBoard);
+  if (laterSlot && !retained.some(r => isSameRound(r, carried))) {
+    retained.push({ day, slot: carried.slot, builtAt: carried.builtAt, briefs: carried.briefs, counts: roundCounts(carried.briefs) });
+  }
+  const rounds = pruneBriefShelf(recentRounds([...retained, thisRound], today, SHELF_DAYS), SHELF_PER_FIELD_CAP);
+  if (laterSlot) {
+    // 누락된 이전 회차만 보충한다. 대표 회차·생성 시각·출처를 과거로 돌리지 않는다.
+    fs.mkdirSync(path.dirname(outPath), { recursive: true });
+    fs.writeFileSync(outPath, JSON.stringify({ ...normalizeBriefBoard(carried), rounds }), 'utf8');
+    return;
+  }
   const result = {
     builtAt,
     day,
