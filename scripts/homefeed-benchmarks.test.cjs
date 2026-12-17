@@ -156,6 +156,60 @@ test('공감이 조금만 늘면(5 미만) 추천이 아니다', () => {
   const previous = [{ url: current.url, platform: current.platform, capturedAt: '2026-09-28T13:00:00.000Z', metrics: { views: null, likes: 12, comments: null } }];
   assert.equal(core.buildCandidates([current], now, previous)[0].recommended, false);
 });
+const hoursBefore = hours => new Date(Date.parse(now)-3600000*hours).toISOString();
+const likedPost = (id,hours) => post({url:'https://blog.naver.com/sample/'+id,publishedAt:hoursBefore(hours)});
+const prior = (p,hours=4)=>({platform:'naver-blog',url:p.url,capturedAt:hoursBefore(hours),metrics:{likes:0}});
+async function measureWithHistory(posts,previous,answer) {
+  const {withBlogLikes}=require('./homefeed-benchmarks.cjs');
+  const calls=[]; let active=0; let peak=0;
+  const fetcher=async url=>{
+    const id=new URL(url).searchParams.get('q').slice(5,-1);
+    calls.push(id);
+    peak=Math.max(peak,++active);
+    await Promise.resolve();
+    active--;
+    return JSON.stringify({contents:answer ? answer(id) : [{contentsId:id,reactions:[{count:8}]}]});
+  };
+  const [result]=await withBlogLikes([{status:'ok',posts}],now,fetcher,previous);
+  return {calls,peak,posts:result.posts};
+}
+test('공감 실측은 기존 600개 중 200개를 재측정하고 나머지는 새로운 글에 배정한다', async () => {
+  const fresh=Array.from({length:650},(_,i)=>likedPost(1000+i,1+i/1000));
+  const old=Array.from({length:250},(_,i)=>likedPost(2000+i,25+i/100));
+  const previous=old.map(p=>prior(p));
+  const {calls,peak,posts}=await measureWithHistory([...fresh,...fresh.slice(0,2),...old],previous);
+  assert.equal(peak,4);
+  assert.equal(calls.length,600);
+  assert.equal(new Set(calls).size,600);
+  assert.equal(calls.filter(id=>id.startsWith('sample_2')).length,200);
+  assert.equal(calls.filter(id=>id.startsWith('sample_1')).length,400);
+  assert.equal(posts[0].metrics.likes,8);
+  assert.equal(posts[400].metrics.likes,null);
+  assert.equal(fresh[0].metrics.likes,null);
+  assert.deepEqual(core.reactionGrowth(posts[652],previous[0]).likes,{change:8,elapsedMinutes:240});
+  assert.equal((await measureWithHistory(fresh,[])).calls.length,600,'재측정할 글이 없으면 신규 글에 쓴다');
+});
+test('이전 실측과 발행일이 유효한 같은 글만 36시간까지 한 번 더 측정한다', async () => {
+  const set=Array.from({length:10},(_,i)=>likedPost(3000+i,30));
+  const previous=[
+    {...prior(set[0]),capturedAt:'2026-09-28T19:00:00+09:00'},
+    prior(set[1],25),prior(set[2],-1),prior(set[3],1/60),
+    {...prior(set[4]),metrics:{likes:null}},{...prior(set[5]),platform:'youtube'},
+    {...prior(set[6]),capturedAt:'bad'},{...prior(set[7]),metrics:{likes:-1}},
+    {...prior(set[8]),capturedAt:'2026-09-28T01:00:00'},
+    prior(likedPost(3010,37)),prior(likedPost(3011,-1)),
+  ];
+  const {calls}=await measureWithHistory([...set,...set,likedPost(3010,37),likedPost(3011,-1)],previous);
+  assert.deepEqual(calls,['sample_3000']);
+});
+test('요청과 다른 글의 응답, 불완전한 공감 수, 중복 주소는 재측정 근거로 채우지 않는다', async () => {
+  const set=[likedPost(4101,2),likedPost(4102,2),likedPost(4103,2)];
+  const {posts,calls}=await measureWithHistory([...set,{...set[0],url:'https://m.blog.naver.com/sample/4101'}],null,
+    id=>id==='sample_4101'?[{contentsId:'sample_4102',reactions:[{count:91}]}]:
+      [{contentsId:id,reactions:[{count:id==='sample_4102'?'3':0}]}]);
+  assert.equal(calls.length,3);
+  assert.deepEqual(posts.map(p=>p.metrics.likes),[null,null,0,null]);
+});
 test('공감 붙이기 — 24시간 안 블로그 글만, 원본은 그대로, 실패해도 계속', async () => {
   const { withBlogLikes } = require('./homefeed-benchmarks.cjs');
   const fresh = post({ url: 'https://blog.naver.com/sample/111', publishedAt: '2026-09-28T12:00:00.000Z' });

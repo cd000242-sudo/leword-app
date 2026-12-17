@@ -46,28 +46,75 @@ async function collect(source, now, fetcher = core.fetchText, instagram = null) 
 /*
  * 블로그 글 공감 수(2026-10-01 사장님 "1번 2번 3번 전부"). RSS 엔 반응 수치가 없어 증가를 못 쟀다.
  * 공감 창구(blog.like.naver.com)는 한 번에 글 하나만 답한다(여러 개를 물어도 첫 글만 — 실험 확인).
- * 홈판 노출로 반응이 붙는 건 올린 직후라, 24시간 안의 최신 글부터 한 회차 600개까지만 잰다(4개씩 동시).
+ * 24시간 안의 최신 글과 직전 회차 실측을 비교할 글을 합쳐 한 회차 600개까지만 잰다(4개씩 동시).
+ * 글의 공감 증가는 홈판 노출 여부와 별개의 공개 반응이다.
  * 실패해도 수집은 계속 — 공감은 빈 칸으로 남는다. 받은 결과는 새 배열로 돌려준다(원본은 안 바꾼다).
  */
 const LIKE_WINDOW_MS = 24 * 3600 * 1000;
 const LIKE_MAX = 600;
-async function withBlogLikes(results, now, fetcher = core.fetchText) {
-  const recent = results.flatMap(r => r.status==='ok' ? r.posts : [])
-    .filter(p => p.platform==='naver-blog' && p.publishedAt && Date.parse(now)-Date.parse(p.publishedAt) <= LIKE_WINDOW_MS)
-    .sort((a,b) => Date.parse(b.publishedAt)-Date.parse(a.publishedAt));
-  const ids = [...new Set(recent.map(p=>core.likeContentsId(p.url)).filter(Boolean))].slice(0, LIKE_MAX);
+const RECHECK_SLOTS = Math.floor(LIKE_MAX / 3);
+const RECHECK_WINDOW_MS = 36 * 3600 * 1000;
+const observedTime = value => typeof value==='string' && /(?:Z|[+-]\d\d:\d\d)$/.test(value) ? Date.parse(value) : NaN;
+function recentLikeObservations(observations, at) {
+  const previous = new Map();
+  for (const row of Array.isArray(observations) ? observations : []) {
+    if (row?.platform !== 'naver-blog' || !Number.isSafeInteger(row.metrics?.likes) || row.metrics.likes < 0) continue;
+    const id = core.likeContentsId(row.url);
+    const observed = observedTime(row.capturedAt);
+    if (id && observed <= at && observed >= at - LIKE_WINDOW_MS && !(previous.get(id) >= observed)) previous.set(id,observed);
+  }
+  return previous;
+}
+
+function planLikeChecks(results, now, observations) {
+  const at = observedTime(now);
+  const previous = recentLikeObservations(observations,at);
+  const targets = new Map();
+  const eligible = new Map();
+  for (const r of results) {
+    if (r.status !== 'ok') continue;
+    for (const p of r.posts) {
+      const id = p.platform === 'naver-blog' && core.likeContentsId(p.url);
+      const published = observedTime(p.publishedAt);
+      if (!id || !(published <= at && published >= at - RECHECK_WINDOW_MS)) continue;
+      const last = previous.get(id);
+      const repeat = last >= published;
+      if (repeat && at - last < 10*60_000) continue;
+      const recent = at - published <= LIKE_WINDOW_MS;
+      if (!repeat && !recent) continue;
+      eligible.set(p,id);
+      if (!targets.has(id)) targets.set(id,{id,published,repeat,recent});
+    }
+  }
+  const sorted = [...targets.values()].sort((a,b) => b.published - a.published);
+  const repeats = sorted.filter(x=>x.repeat);
+  const fresh = sorted.filter(x=>!x.repeat);
+  // 새 글이 모자라는 회차에만 남은 실측 대상 중 발행 24시간 이내인 글로 자리를 채운다.
+  const chosen = [...repeats.slice(0,RECHECK_SLOTS), ...fresh, ...repeats.slice(RECHECK_SLOTS).filter(x=>x.recent)].slice(0,LIKE_MAX);
+  return {eligible,ids:chosen.map(x=>x.id),rechecking:chosen.filter(x=>x.repeat).length};
+}
+
+async function withBlogLikes(results, now, fetcher = core.fetchText, observations = []) {
+  const {eligible,ids,rechecking} = planLikeChecks(results, now, observations);
   const likes = new Map(); let failed = 0;
   for (let i=0;i<ids.length;i+=4) {
     await Promise.all(ids.slice(i,i+4).map(async (id) => {
       try {
         const text = await fetcher(`https://blog.like.naver.com/v1/search/contents?suppress_response_codes=true&pool=blogid&isDuplication=false&q=${encodeURIComponent(`BLOG[${id}]`)}`);
-        for (const [key, value] of core.parseLikes(JSON.parse(text))) likes.set(key, value);
+        const data = JSON.parse(text);
+        const matches = Array.isArray(data?.contents) ? data.contents.filter(c=>c?.contentsId===id) : [];
+        const counts = matches[0]?.reactions;
+        if (matches.length!==1 || !Array.isArray(counts) || !counts.length ||
+            !counts.every(c=>Number.isSafeInteger(c?.count) && c.count>=0)) { failed++; return; }
+        const total = core.parseLikes(data).get(id);
+        if (Number.isSafeInteger(total)) likes.set(id,total);
+        else failed++;
       } catch { failed += 1; }
     }));
   }
-  console.log(`공감 실측: 24시간 안 블로그 글 ${recent.length}개 중 ${ids.length}개 조회 · 받은 ${likes.size}${failed?` · 실패 ${failed}`:''}`);
+  console.log('공감 실측: '+ids.length+'개 조회(재측정 '+rechecking+'개) · 받은 '+likes.size+' · 미확인 '+failed);
   return results.map(r => ({ ...r, posts: r.posts.map(p => {
-    const value = likes.get(core.likeContentsId(p.url));
+    const value = likes.get(eligible.get(p));
     return Number.isFinite(value) ? { ...p, metrics: { ...p.metrics, likes: value } } : p;
   }) }));
 }
@@ -102,13 +149,16 @@ async function main(argv=process.argv.slice(2)) {
     const batch=await Promise.all(registry.sources.slice(i,i+3).map(s=>collect(s,now,undefined,instagram?.bundle))); results.push(...batch);
     for(const result of batch) console.log(`${result.id}: ${result.status} (${result.posts.length})`);
   }
-  results=await withBlogLikes(results,now);
+  results=await withBlogLikes(results,now,undefined,previousState?.observations);
   // 홈판 상위 이력(2026-10-27 실측 신호) — 없으면 빈 Map 이라 예전 추천 규칙 그대로
   const topBlogs=require('./homefeed-top-blogs.cjs').readTopBlogs(path.join(__dirname,'..','data','homefeed-top-blogs.json'));
   console.log(`홈판 상위 이력 블로그 ${topBlogs.size}곳`);
   let payload=core.buildPayload(results,now,previous,previousState?.observations||[],topBlogs);
   const {applyReviewedEditorial}=require('./homefeed-benchmarks-editorial.cjs');
   payload=applyReviewedEditorial(payload,results.flatMap(r=>r.posts),require('./homefeed-benchmarks-editorial.json'),now);
+  const publicRankKeys = require('./homefeed-top-blogs.cjs').readPublicRankKeys(
+    path.join(__dirname, '..', 'data', 'homefeed-top-blogs.json'), now);
+  payload = { ...payload, publicRankKeys };
   atomicWrite(args.output,payload);
   const posts=results.flatMap(r=>r.posts);
   if(posts.length) {

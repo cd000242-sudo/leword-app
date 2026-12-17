@@ -37,7 +37,11 @@ export async function publishHomefeedTopBlogs(dailies: readonly unknown[], deps:
       const remote = await readRemote(gh);
       const remoteTo = remote.payload?.window?.to || '';
       if (remoteTo && incoming.window.to && remoteTo > incoming.window.to) return { status: 'skipped', reason: 'newer_remote' };
-      if (remote.payload && JSON.stringify(remote.payload.blogs) === JSON.stringify(incoming.blogs)) return { status: 'skipped', reason: 'already_published' };
+      // A corrected daily ranking may leave blog-level first-seen dates unchanged.
+      if (remote.payload && JSON.stringify(remote.payload.blogs) === JSON.stringify(incoming.blogs)
+        && JSON.stringify(remote.payload.publicRankKeys ?? []) === JSON.stringify(incoming.publicRankKeys ?? [])) {
+        return { status: 'skipped', reason: 'already_published' };
+      }
       const content = Buffer.from(JSON.stringify(incoming, null, 1) + '\n').toString('base64');
       try {
         await gh(['api', '--hostname', 'github.com', '--method', 'PUT', ENDPOINT, '--input', '-'], JSON.stringify({
