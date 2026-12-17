@@ -1,8 +1,8 @@
-import { extractDates, timingOfFact } from './topic-brief-dates';
+import { extractDates, publishedKstDay, timingOfFact } from './topic-brief-dates';
 import { sanitizeTitles } from './topic-brief-titles';
 import { validateWritingGuide, type BriefWritingGuide } from './topic-brief-guide';
 export type { BriefWritingGuide } from './topic-brief-guide';
-import { validateEditorial, claimIssue, isNarrowerKeyword, finalizeBriefRecommendations, serpFitOf } from './topic-brief-evidence';
+import { validateEditorial, claimIssue, planClaimIssue, isNarrowerKeyword, finalizeBriefRecommendations, serpFitOf } from './topic-brief-evidence';
 export * from './topic-brief-dates';
 export * from './topic-brief-prompt';
 export * from './topic-brief-titles';
@@ -160,34 +160,34 @@ export const BRIEF_FIELDS: ReadonlyArray<{ field: string; queries: string[] }> =
   { field: '미술·디자인', queries: ['미술관 전시 개막 일정', '디자인 공모 수상 발표'] },
   { field: '공연·전시', queries: ['공연 티켓 예매 시작', '전시 개막 공연 일정'] },
   { field: '음악', queries: ['음원 공개 앨범 발매', '콘서트 투어 일정 발표'] },
-  { field: '드라마', queries: ['공개 시즌 넷플릭스 디즈니', '드라마 방영 시작 시청률'] },
+  { field: '드라마', queries: ['드라마 공개일 OTT', '드라마 원작 결말'] },
   { field: '스타·연예인', queries: ['연예인 근황 소속사 발표', '배우 가수 복귀 소식'] },
   { field: '만화·애니', queries: ['애니메이션 공개 극장 개봉', '웹툰 연재 완결 발표'] },
-  { field: '방송', queries: ['예능 방송 편성 개편', '방송 시청률 1위 발표'] },
+  { field: '방송', queries: ['예능 방송 편성 개편', '결방 방송 시간 변경'] },
   // 생활·노하우·쇼핑
-  { field: '일상·생각', queries: ['생활 습관 화제 확산', '사회 현상 공감 이슈'] },
-  { field: '육아·결혼', queries: ['아동수당 부모급여 지급', '육아 지원 신청 시작'] },
+  { field: '일상·생각', queries: ['대중교통 운행 변경', '생활비 요금 할인'] },
+  { field: '육아·결혼', queries: ['아동수당 부모급여 지급', '돌봄 신청 대상'] },
   { field: '반려동물', queries: ['동물등록 자진신고 기간', '반려동물 지원 시행'] },
   { field: '좋은글·이미지', queries: ['감동 사연 화제 확산', '따뜻한 이야기 이슈'] },
   { field: '패션·미용', queries: ['뷰티 신제품 출시 환절기', '패션 브랜드 신상 출시'] },
-  { field: '인테리어·DIY', queries: ['주택 인테리어 트렌드 발표', 'DIY 생활 소품 출시'] },
-  { field: '요리·레시피', queries: ['식품 신제품 출시 발표', '식품 가격 변동 발표'] },
+  { field: '인테리어·DIY', queries: ['주택 단열 난방비', 'DIY 생활 소품 출시'] },
+  { field: '요리·레시피', queries: ['제철 식재료 조리법', '식품 보관 방법'] },
   { field: '상품리뷰', queries: ['기획전 세일 일정 올리브영', '신제품 출시 사전예약 시작'] },
   { field: '원예·재배', queries: ['식물 재배 기술 발표', '텃밭 농산물 수확 시기'] },
   // 취미·여가·여행
   { field: '게임', queries: ['게임 출시 예정 발매일', '게임 사전예약 시작'] },
   { field: '스포츠', queries: ['KBO 순위 경쟁 남은 경기', '대표팀 경기 일정 발표'] },
   { field: '사진', queries: ['사진 공모전 수상 발표', '카메라 신제품 출시'] },
-  { field: '자동차', queries: ['신차 출시 가격 발표', '전기차 보조금 시행 변경'] },
+  { field: '자동차', queries: ['자동차 리콜 대상', '전기차 보조금 시행 변경'] },
   { field: '취미', queries: ['취미 생활 트렌드 화제', '취미 용품 출시 행사'] },
   { field: '국내여행', queries: ['축제 개최 일정 발표', '예매 시작 연휴 열차', '지역 관광 행사 예약 공지'] },
   { field: '세계여행', queries: ['해외 항공권 운항 재개', '해외 여행 규제 변경 발표'] },
-  { field: '맛집', queries: ['맛집 오픈 신규 매장', '음식점 가격 인상 소식'] },
+  { field: '맛집', queries: ['맛집 예약 메뉴 가격', '음식점 가격 인상 소식'] },
   // 지식·동향
-  { field: 'IT·컴퓨터', queries: ['출시 사전예약 신제품', '업데이트 새 기능 공개', 'AI 모델 발표 출시'] },
+  { field: 'IT·컴퓨터', queries: ['출시 사전예약 신제품', '업데이트 지원 종료', 'AI 모델 발표 출시'] },
   { field: '사회·정치', queries: ['지원금 신청 접수 시작 대상', '개정 시행 법령 달라지는', '정부 정책 발표 시행 일정', '소비자 환불 리콜 공지'] },
   { field: '건강·의학', queries: ['예방접종 무료 시작 일정', '질병관리청 주의 당부 증가'] },
-  { field: '비즈니스·경제', queries: ['금리 발표 대출 변경', '소상공인 지원사업 모집 공고', '청약 모집 공고 공급 일정', '물가 경제 지표 발표'] },
+  { field: '비즈니스·경제', queries: ['금리 발표 대출 변경', '소상공인 지원사업 모집 공고', '청약 모집 공고 공급 일정', '공제 환급 대상'] },
   { field: '어학·외국어', queries: ['외국어 시험 일정 발표', '어학 자격시험 접수'] },
   { field: '교육·학문', queries: ['원서접수 일정 대학', '수능 일정 발표', '연구 발표 국내 첫'] },
 ]);
@@ -225,7 +225,7 @@ export function toFactCards(items: Array<Record<string, unknown>>, field: string
       newsUrl: String(item.link || '').replace(/^http:\/\/((?:n\.|m\.|www\.)?news\.naver\.com)\//i, 'https://$1/'),
       sourceLevel: 'description',
       publishedAt,
-      dates: extractDates(`${title} ${snippet}`, publishedAt),
+      dates: extractDates(`${title} ${snippet}`, publishedKstDay(publishedAt)),
     });
   }
   return out;
@@ -261,8 +261,8 @@ export function validateBriefs(raw: unknown, facts: FactCard[], field: string, t
     )].slice(0, 3);
     const coreKeyword = keywords[0] || '';
     if (!coreKeyword) { dropped.push({ title, reason: '핵심 검색어 없음' }); continue; }
-    const issue = [title, value, d.primaryIntent, d.experience, d.differentiation, coreKeyword, ...(Array.isArray(d.types) ? d.types : [])]
-      .map(content => claimIssue(content, cited, today)).find(Boolean);
+    const issue = [title, value, d.primaryIntent, d.experience, coreKeyword, ...(Array.isArray(d.types) ? d.types : [])]
+      .map(content => claimIssue(content, cited, today)).find(Boolean) || planClaimIssue(d.differentiation, cited, today);
     if (issue) { dropped.push({ title, reason: issue }); continue; }
     const narrowKeywords = keywords.filter(k => k === coreKeyword || isNarrowerKeyword(coreKeyword, k));
     const editorial = validateEditorial(d.editorial, cited, today);

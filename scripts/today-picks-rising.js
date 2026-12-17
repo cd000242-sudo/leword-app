@@ -18,6 +18,8 @@
  * (this month or next month) because the site renders it as a badge.
  */
 const { normalizeKeyword } = require('./today-picks-selection');
+const { NICHE_MAX_VOLUME } = require('./today-picks-niche');
+const { ACTION, LOW_VALUE } = require('./today-picks-intent');
 const { kstDayNumber, pointsOf, volumeAtOrBefore, MAX_REF_AGE_DAYS } = require('./today-picks-volume-history');
 
 const MOMENTUM_LONG_DAYS = 12;
@@ -58,7 +60,14 @@ function seasonPeak(seed, months) {
 /** Which seeds the volume history tracks on the day of `now`. */
 function trackedScope(now = new Date()) {
   const months = trackedMonths(now);
-  return (seed) => seasonPeak(seed, months) !== null;
+  // Keep the same history cap and cadence. Also observe niche problem-solving queries outside month:M.
+  return (seed) => {
+    if (!seed || seed.svEstimated || seed.pcSearchVolumeLt10 || seed.mobileSearchVolumeLt10) return false;
+    if (seasonPeak(seed, months) !== null) return true;
+    const key = normalizeKeyword(seed.keyword);
+    return seed.searchVolume>=500 && seed.searchVolume<NICHE_MAX_VOLUME && key.length<=15
+      && ACTION.test(key) && !LOW_VALUE.test(key);
+  };
 }
 
 /** ln(clip(volume now / reference volume, 0.05, 20)); the 12-day reference first, then the 3-day one, else 0. */

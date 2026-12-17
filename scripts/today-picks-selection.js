@@ -96,25 +96,25 @@ const byVolume = (a,b)=>b.searchVolume-a.searchVolume||normalizeKeyword(a.keywor
 // Default order of measured non-golden rows: rows flagged seasonPeakMonth first, then higher golden ratio.
 const bySeasonFlagThenRatio = (a,b)=>Number(!!b.seasonPeakMonth)-Number(!!a.seasonPeakMonth)||b.ratio-a.ratio;
 
-function candidatePools(seeds, history, limit, order = byVolume) {
+function candidatePools(seeds, history, limit, order = byVolume, arrange = group => group) {
   const ordered = unique([...seeds].sort(order));
   return {
-    fresh:ordered.filter(row=>!history.has(normalizeKeyword(row.keyword))).slice(0,limit),
-    repeated:ordered.filter(row=>history.has(normalizeKeyword(row.keyword))).sort((a,b)=>history.get(normalizeKeyword(a.keyword)).localeCompare(history.get(normalizeKeyword(b.keyword)))||b.searchVolume-a.searchVolume).slice(0,limit),
+    fresh:arrange(ordered.filter(row=>!history.has(normalizeKeyword(row.keyword)))).slice(0,limit),
+    repeated:arrange(ordered.filter(row=>history.has(normalizeKeyword(row.keyword))).sort((a,b)=>history.get(normalizeKeyword(a.keyword)).localeCompare(history.get(normalizeKeyword(b.keyword)))||b.searchVolume-a.searchVolume)).slice(0,limit),
   };
 }
 
 // 신규 황금 → 재측정한 최근 황금 → 신규 일반 → 최근 일반 순.
 // 황금 조건과 신규 여부를 함께 보며, 재추천은 마지막 추천 날짜를 표시한다.
-function selectRows(rows, history, keep, minRatio = 1, orderGolden = rows => [...rows].sort((a,b)=>b.ratio-a.ratio), orderOthers = bySeasonFlagThenRatio) {
+function selectRows(rows, history, keep, minRatio = 1, orderGolden = rows => [...rows].sort((a,b)=>b.ratio-a.ratio), orderOthers = bySeasonFlagThenRatio, arrange = group => group) {
   const candidates = unique(rows);
   const gold = candidates.filter(row=>row.ratio>=minRatio);
-  const golden = [...orderGolden(gold.filter(row=>!history.has(normalizeKeyword(row.keyword)))),
-    ...orderGolden(gold.filter(row=>history.has(normalizeKeyword(row.keyword))))];
+  const golden = [...arrange(orderGolden(gold.filter(row=>!history.has(normalizeKeyword(row.keyword))))),
+    ...arrange(orderGolden(gold.filter(row=>history.has(normalizeKeyword(row.keyword)))))];
   const rest = candidates.filter(row=>row.ratio<minRatio);
   const others = rest.filter(row=>!history.has(normalizeKeyword(row.keyword))).sort(orderOthers);
   const repeated = rest.filter(row=>history.has(normalizeKeyword(row.keyword))).sort((a,b)=>history.get(normalizeKeyword(a.keyword)).localeCompare(history.get(normalizeKeyword(b.keyword)))||b.ratio-a.ratio);
-  return [...golden,...others,...repeated].slice(0,keep).map(row=>{
+  return [...golden,...arrange(others),...arrange(repeated)].slice(0,keep).map(row=>{
     const lastShownAt=history.get(normalizeKeyword(row.keyword));
     return {...row,freshness:lastShownAt?{status:'repeated',lastShownAt}:{status:'new'}};
   });

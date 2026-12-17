@@ -48,7 +48,7 @@ function nicheBandFirst(base = byVolumeDesc) {
 }
 
 /** 등급 순으로 고른다 — 등급마다 selectRows(황금 신규 → 재추천 → 일반 …)를 그대로 쓰고 이어 붙여 목표 개수에서 자른다. */
-function selectNicheFirst(rows, history, keep, minRatio = 1, orderGolden, orderOthers) {
+function selectNicheFirst(rows, history, keep, minRatio = 1, orderGolden, orderOthers, arrange) {
   const groups = new Map(TIER_ORDER.map((tier) => [tier, []]));
   const seen = new Set();
   for (const row of Array.isArray(rows) ? rows : []) {
@@ -59,7 +59,7 @@ function selectNicheFirst(rows, history, keep, minRatio = 1, orderGolden, orderO
   }
   return TIER_ORDER.flatMap((tier) => {
     const list = groups.get(tier);
-    return list.length ? selectRows(list, history, list.length, minRatio, orderGolden, orderOthers).map((row) => ({ ...row, tier })) : [];
+    return list.length ? selectRows(list, history, list.length, minRatio, orderGolden, orderOthers, arrange).map((row) => ({ ...row, tier })) : [];
   }).slice(0, keep);
 }
 

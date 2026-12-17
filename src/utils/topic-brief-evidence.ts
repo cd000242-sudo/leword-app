@@ -1,5 +1,5 @@
 import type { BriefEditorial, FactCard, TopicBrief } from './topic-briefs';
-import { extractDates } from './topic-brief-dates';
+import { extractDates, publishedKstDay } from './topic-brief-dates';
 import { hasFabricatedExperience, sanitizeTitles } from './topic-brief-titles';
 import { validateWritingGuide } from './topic-brief-guide';
 import { normalizeBriefSearchVolumeEvidence, applyBriefSearchVolumeEvidence } from './topic-brief-volume';
@@ -38,7 +38,7 @@ export function claimIssue(value: unknown, facts: FactCard[], anchor: Date): str
   if (!output) return null;
   if (hasFabricatedExperience(output)) return '제공되지 않은 직접 경험 주장';
   const sources = facts.flatMap(sourceTexts);
-  const suppliedDates = new Set(facts.flatMap(f => [...f.dates, ...sourceTexts(f).flatMap(s => extractDates(s, f.publishedAt))]));
+  const suppliedDates = new Set(facts.flatMap(f => [...f.dates, ...sourceTexts(f).flatMap(s => extractDates(s, publishedKstDay(f.publishedAt)))]));
   const foreignDate = extractDates(output, anchor.toISOString()).find(date => !suppliedDates.has(date));
   if (foreignDate) return `근거에 없는 날짜 ${foreignDate}`;
   const sourceValues = new Set(sources.flatMap(quantities));
@@ -48,6 +48,27 @@ export function claimIssue(value: unknown, facts: FactCard[], anchor: Date): str
   const foreignNumber = [...output.matchAll(/\d[\d,]*(?:\.\d+)?/g)].map(m => m[0].replace(/,/g, '')).find(number => !sourceNumbers.has(number));
   if (foreignNumber) return `근거에 없는 숫자 ${foreignNumber}`;
   return null;
+}
+
+/**
+ * 편집 지시의 순번과 인용 표시만 분리한다. 제목·질문·답·본문은 항상 claimIssue로 직접 검사한다.
+ * 숫자가 조건/단위/날짜와 붙거나 문장 안에 홀로 있으면 원래 검증을 거친다.
+ */
+export function planClaimIssue(value: unknown, facts: FactCard[], anchor: Date): string | null {
+  const ids = new Set(facts.map(f => f.id));
+  let unknownId = false;
+  const content = text(value)
+    .replace(/\[(f\d+)\]|\((f\d+)\)|(?:출처|근거|자료)\s*[:：]?\s*(f\d+)(?=$|[\s.,):])/g, (_, bracket, round, named) => {
+      if (!ids.has(bracket || round || named)) unknownId = true;
+      return ' ';
+    })
+    .replace(/(^|[.!?。→]\s+)[1-9]\.(?=\s+[^\d])/g, '$1')
+    .replace(/(^|\s)\(?[1-9]\)(?=\s)/g, '$1')
+    .replace(/(^|[\s→])(?:제\s*)?[1-9]\s*(문단|소제목)(?=에서|에는|에|은|을|의|부터|까지|[\s.:,→]|$)/g, '$1$2')
+    .replace(/(문단|소제목)\s*[1-9](?=[.:]\s|에서|에는|은|을|$)/g, '$1');
+  if (unknownId) return '인용한 근거에 없는 기사 번호';
+  if (text(value) && !content.replace(/^(?:[1-9]\.\s*)?(?:문단|소제목)?\s*[.:\s]*$/,'').trim()) return '편집 지시에 내용이 없습니다.';
+  return claimIssue(content, facts, anchor);
 }
 
 /** 부정·조건절을 잘라 다른 뜻을 만들지 않도록 문장 전체 발췌만 지원한다. */
@@ -101,8 +122,8 @@ export function validateEditorial(raw: unknown, facts: FactCard[], anchor: Date)
     missing.push('요약을 뒷받침하는 원문 문장을 확인해야 합니다.');
   }
   if (!answers.length) missing.push('독자의 핵심 질문에 답할 수 있는 근거가 부족합니다.');
-  const checkedMeta = [input.audience, input.angle, ...strings(input.outline)];
-  if (checkedMeta.some(value => claimIssue(value, facts, anchor))) missing.push('독자·구성 설명에 포함된 사실을 확인해야 합니다.');
+  const plans = [input.angle, ...strings(input.outline)];
+  if (claimIssue(input.audience, facts, anchor) || plans.some(value => planClaimIssue(value, facts, anchor))) missing.push('독자·구성 설명에 포함된 사실을 확인해야 합니다.');
   const reviewShapeValid = input.review && typeof input.review.passed === 'boolean' && Array.isArray(input.review.issues)
     && input.review.issues.every(issue => typeof issue === 'string' && issue.trim().length > 0);
   const review = input.review !== undefined || !missingShapeValid ? {
@@ -122,13 +143,13 @@ export function validateEditorial(raw: unknown, facts: FactCard[], anchor: Date)
 }
 
 function persistedFacts(brief: TopicBrief): FactCard[] {
-  return (brief.facts || []).map(f => ({ ...f, field: brief.field, snippet: f.snippet || '', body: (f.evidenceExcerpts || []).join('\n'), dates: extractDates(`${f.title} ${f.snippet || ''} ${(f.evidenceExcerpts || []).join(' ')}`, f.publishedAt) }));
+  return (brief.facts || []).map(f => ({ ...f, field: brief.field, snippet: f.snippet || '', body: (f.evidenceExcerpts || []).join('\n'), dates: extractDates(`${f.title} ${f.snippet || ''} ${(f.evidenceExcerpts || []).join(' ')}`, publishedKstDay(f.publishedAt)) }));
 }
 
 /** 구형 JSON은 버리지 않는다. 안전한 원자료는 남기고 검증 전 출력의 확신과 경험만 제거한다. */
 export function normalizeBriefForDisplay(brief: TopicBrief): TopicBrief {
   const facts = persistedFacts(brief);
-  const published = new Date(facts[0]?.publishedAt || '2000-01-01T00:00:00Z');
+  const published = new Date(publishedKstDay(facts[0]?.publishedAt || ''));
   const anchor = Number.isNaN(published.getTime()) ? new Date('2000-01-01T00:00:00Z') : published;
   const editorial = validateEditorial(brief.editorial, facts, anchor);
   const guideResult = validateWritingGuide(brief.writingGuide, facts, anchor, brief.coreKeyword);

@@ -36,6 +36,7 @@ function harness(documentCount: number | null, cache: Record<string, unknown> = 
     if (id.includes('today-picks-inventory')) return require('../../../scripts/today-picks-inventory');
     if (id.includes('today-picks-related')) return require('../../../scripts/today-picks-related');
     if (id.includes('today-picks-rising')) return require('../../../scripts/today-picks-rising');
+    if (id.includes('today-picks-reader')) return require('../../../scripts/today-picks-reader');
     if (id.includes('today-picks-niche')) return require('../../../scripts/today-picks-niche');
     if (id.includes('today-picks-volume-history')) return require('../../../scripts/today-picks-volume-history');
     if (id === '../src/utils/grade') return { isGoldenSss };
@@ -58,6 +59,42 @@ function harness(documentCount: number | null, cache: Record<string, unknown> = 
 }
 
 describe('추천 생성과 발행 경계', () => {
+  it('측정 예산 안에서 검색량이 더 큰 상표명보다 구체적인 문제 해결 검색어를 먼저 잰다',async()=>{
+    const seeds=['대형상표명','새브랜드','연금저축해지방법','대출갈아타기조건'].map((keyword,i)=>({ keyword, searchVolume:8000-i*1000, source:'hint' }));
+    const h=harness(100,{},null,['--perTopic=3'],seeds,'--keep=3');
+    await h.run();
+    const rows=JSON.parse(h.output()).topics[0].rows;
+    expect(rows.map((r:any)=>r.keyword)).toEqual(['연금저축해지방법','대출갈아타기조건','대형상표명']);
+    expect(h.calls()).toBe(3);
+  });
+  it('다른 업종에 섞인 실물 상품은 해당 분야로 보내며 같은 검색어를 여러 주제에 싣지 않는다',async()=>{
+    const topics=['게임','원예·재배','비즈니스·경제','상품리뷰'];
+    const overrides={
+      'naver-blog-topics':{NAVER_BLOG_TOPICS:topics.map(label=>({label}))},
+      'seed-db':{topicOfSeed:(seed:any)=>seed.source?.split(':')[1]||null},
+    };
+    const seeds=['콜라보콤프레샤','구포국수선물세트','777손톱깎이','777 손톱깎이','게임공략','동백나무물주기','연말정산공제조건']
+      .map((keyword,i)=>({keyword,source:'hint:'+topics[i%4],searchVolume:6000-i*100}));
+    const h=harness(100,{},null,[],seeds,'--keep=3',null,{},overrides);
+    await h.run();
+    const groups=JSON.parse(h.output()).topics.map((t:any)=>t.rows.map((r:any)=>r.keyword.replace(/\s/g,'')));
+    expect(groups.slice(0,3)).toEqual([['게임공략'],['동백나무물주기'],['연말정산공제조건']]);
+    expect(groups[3].sort()).toEqual(['콜라보콤프레샤','구포국수선물세트','777손톱깎이'].sort());
+    expect(h.calls()).toBe(6);
+  });
+  it('동일 회차 캐시의 과거 추이는 복사하지 않고 주제별 기사 방향을 다양하게 고른다',async()=>{
+    const now=new Date().toISOString();
+    const rows=['신용카드해지방법','신용카드해지조건','국민연금신청방법'].map((keyword,i)=>({
+      keyword,searchVolume:6000-i*500,documentCount:500,ratio:12-i,measuredAt:now,volumeTrend:{fromDay:'1999-11-11'}
+    }));
+    const carry={builtAt:now,topics:[{topic:'경제',rows}]};
+    const h=harness(100,{},carry,['--cacheOnly=true'],[],'--keep=3');
+    await h.run();
+    const shown=JSON.parse(h.output()).topics[0].rows;
+    expect(shown.map((r:any)=>r.keyword)).toEqual(['신용카드해지방법','국민연금신청방법','신용카드해지조건']);
+    expect(shown.every((r:any)=>!r.volumeTrend)).toBe(true);
+    expect(h.calls()).toBe(0);
+  });
   it('강제 신규 모드는 오늘 본 후보를 예산 적용 전에 빼고 아래의 새 후보를 찾는다',async()=>{
     const now=new Date().toISOString();
     const carry={builtAt:now,topics:[{topic:'경제',rows:[{keyword:'오늘말',searchVolume:10000,documentCount:10,ratio:1000,measuredAt:now}]}]};

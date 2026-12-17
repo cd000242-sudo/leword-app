@@ -1,5 +1,5 @@
 import type { FactCard } from './topic-briefs';
-import { claimIssue } from './topic-brief-evidence';
+import { claimIssue, planClaimIssue } from './topic-brief-evidence';
 
 export interface BriefWritingGuide {
   version: 1;
@@ -26,19 +26,19 @@ export function validateWritingGuide(raw: unknown, facts: FactCard[], anchor: Da
   if (!raw || typeof raw !== 'object' || (raw as any).version !== 1) return { issues: ['작성 가이드 형식을 확인해야 합니다.'] };
   const input = raw as Partial<BriefWritingGuide>;
   const issues: string[] = [];
-  const check = (value: unknown, label: string, max = 500): string => {
+  const check = (value: unknown, label: string, max = 500, verify = claimIssue): string => {
     const clean = text(value);
-    const problem = claimIssue(clean, facts, anchor);
+    const problem = verify(clean, facts, anchor);
     if (!clean || clean.length > max || problem) { issues.push(`${label}: ${problem || '내용과 길이를 확인해야 합니다.'}`); return ''; }
     return clean;
   };
-  const list = (value: unknown, label: string, max = 6, length = 300) => {
+  const list = (value: unknown, label: string, max = 6, length = 300, verify = claimIssue) => {
     if (!Array.isArray(value)) { issues.push(`${label} 목록을 확인해야 합니다.`); return []; }
-    return [...new Set(value.slice(0, max).map(item => check(item, label, length)).filter(Boolean))];
+    return [...new Set(value.slice(0, max).map(item => check(item, label, length, verify)).filter(Boolean))];
   };
-  const direction = check(input.direction, '작성 방향');
-  const mustInclude = list(input.mustInclude, '필수 내용');
-  const avoid = list(input.avoid, '제외할 내용');
+  const direction = check(input.direction, '작성 방향', 500, planClaimIssue);
+  const mustInclude = list(input.mustInclude, '필수 내용', 6, 300, planClaimIssue);
+  const avoid = list(input.avoid, '제외할 내용', 6, 300, planClaimIssue);
   const seoTitles = list(input.seoTitles, '검색 제목', 3, 70).filter(title => {
     if (!coreKeyword || title.replace(/\s/g, '').startsWith(coreKeyword.replace(/\s/g, ''))) return true;
     issues.push('검색 제목은 핵심 검색어로 시작해야 합니다.'); return false;

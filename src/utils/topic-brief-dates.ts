@@ -1,4 +1,5 @@
 import type { BriefTiming, FactCard } from './topic-briefs';
+import { orderReaderFacts } from './topic-brief-reader';
 
 /**
  * "9월 11일" · "10월 7일" · "2026년 9월 21일" 을 ISO 로. 연도가 없으면 발행일 연도로 두되,
@@ -13,6 +14,18 @@ export function extractDates(text: string, publishedAt: string): string[] {
   const out = new Set<string>();
   const iso = (y: number, mo: number, d: number) => `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
   const src = String(text || '');
+  // 회고 기사에 붙은 상대 연도는 발행일에 가까운 미래로 바꾸지 않는다.
+  const yearOf = (match: RegExpExecArray): number | null => {
+    if (match[1]) return Number(match[1]);
+    const before = src.slice(Math.max(0,match.index - 12), match.index).trimEnd();
+    if (/(?:이듬해|그해|당시|같은\s*해)$/.test(before)) return null;
+    if (/(?:작년|지난해)$/.test(before)) return baseYear - 1;
+    if (/올해$/.test(before)) return baseYear;
+    if (/내년$/.test(before)) return baseYear + 1;
+    const when = Date.UTC(baseYear, Number(match[2]) - 1, Number(match[3]));
+    if (/지난$/.test(before)) return when > base.getTime() ? baseYear - 1 : baseYear;
+    return valid && when < base.getTime() - 183 * 86400000 ? baseYear + 1 : baseYear;
+  };
   // "2026-09-30"·"2026.9.30"·"9/30" 꼴 — 기사 요약과 모델 답 양쪽에 섞여 나온다(황금 브리프 첫 실주행).
   const isoRe = /(?:(20\d\d)[-./]\s?)?(\d{1,2})[-./](\d{1,2})(?![\d:])/g;
   let m: RegExpExecArray | null;
@@ -21,24 +34,16 @@ export function extractDates(text: string, publishedAt: string): string[] {
     const day = Number(m[3]);
     if (month < 1 || month > 12 || day < 1 || day > 31) continue;
     if (!m[1] && !src.slice(m.index, m.index + m[0].length).includes('/')) continue; // 연도 없는 "9.30"은 소수와 헷갈려 슬래시만 받는다
-    let year = m[1] ? Number(m[1]) : baseYear;
-    if (!m[1] && valid) {
-      const candidate = new Date(Date.UTC(year, month - 1, day));
-      if (candidate.getTime() < base.getTime() - 183 * 24 * 3600 * 1000) year += 1;
-    }
-    out.add(iso(year, month, day));
+    const year = yearOf(m);
+    if (year !== null) out.add(iso(year, month, day));
   }
   const re = /(?:(20\d\d)년\s*)?(\d{1,2})월\s*(\d{1,2})일/g;
   while ((m = re.exec(src))) {
     const month = Number(m[2]);
     const day = Number(m[3]);
     if (month < 1 || month > 12 || day < 1 || day > 31) continue;
-    let year = m[1] ? Number(m[1]) : baseYear;
-    if (!m[1] && valid) {
-      const candidate = new Date(Date.UTC(year, month - 1, day));
-      if (candidate.getTime() < base.getTime() - 183 * 24 * 3600 * 1000) year += 1;
-    }
-    out.add(iso(year, month, day));
+    const year = yearOf(m);
+    if (year !== null) out.add(iso(year, month, day));
   }
   const rangeRe = /(?:(20\d\d)년\s*)?(\d{1,2})월\s*(\d{1,2})(?:일)?\s*[-~∼]\s*(\d{1,2})일/g;
   while ((m = rangeRe.exec(src))) {
@@ -46,8 +51,8 @@ export function extractDates(text: string, publishedAt: string): string[] {
     const first = Number(m[3]);
     const last = Number(m[4]);
     if (month < 1 || month > 12 || first < 1 || first > 31 || last < first || last > 31) continue;
-    let year = m[1] ? Number(m[1]) : baseYear;
-    if (!m[1] && valid && Date.UTC(year, month - 1, first) < base.getTime() - 183 * 86400000) year++;
+    const year = yearOf(m);
+    if (year === null) continue;
     out.add(iso(year, month, first));
     out.add(iso(year, month, last));
   }
@@ -57,8 +62,18 @@ export function extractDates(text: string, publishedAt: string): string[] {
    * 내달/다음달 → 다음 달, 지난 → 발행일 이전, 오는 → 발행일 이후.
    * 아무 수식 없는 날은 발행 월이다. "17일 기사에서 16일 공개"를 다음 달로 만들지 않는다.
    */
-  const rest = src.replace(rangeRe, match => ' '.repeat(match.length)).replace(re, match => ' '.repeat(match.length)).replace(isoRe, match => ' '.repeat(match.length));
-  const bare = /(내달|다음\s*달|지난|오는)?\s*(?<![0-9])(\d{1,2})일(?!\s*(?:간|째|만|분|차|정|후|전|이내|이상|이하|[0-9]))/g;
+  // "17일부터 3일 동안"의 3일은 3일자도, 발행 월로 다시 해석할 날짜도 아니다.
+  // 월이 명시된 날짜는 위에서 이미 처리했다. 나머지 두 경로에서 같은 기간·상대 시점을 가린다.
+  const mask = (match: string) => ' '.repeat(match.length);
+  const calendar = src.replace(/\d{1,2}일(?=\s*(?:간|째|만|분|차|정|후|전|이내|이상|이하|동안(?!구)|뒤(?!늦)))/g, mask);
+  // "내년 1월 16일, 23일, 30일"처럼 바로 이어진 날만 같은 월을 쓴다.
+  const sequence = /(?:(20\d\d)년\s*)?(\d{1,2})월\s*(\d{1,2})일((?:\s*(?:과|와|및|,|·|부터|에서|[-~∼])\s*\d{1,2}일)+)/g;
+  while ((m = sequence.exec(calendar))) {
+    const year = yearOf(m);
+    if (year !== null) for (const extra of m[4].matchAll(/(\d{1,2})일/g)) out.add(iso(year, Number(m[2]), Number(extra[1])));
+  }
+  const rest = calendar.replace(sequence, mask).replace(rangeRe, mask).replace(re, mask).replace(isoRe, mask);
+  const bare = /(내달|다음\s*달|지난|오는)?\s*(?<![0-9])(\d{1,2})일(?!\s*[0-9])/g;
   while ((m = bare.exec(rest))) {
     const day = Number(m[2]);
     if (day < 1 || day > 31) continue;
@@ -70,21 +85,23 @@ export function extractDates(text: string, publishedAt: string): string[] {
     if (hint === '내달' || hint === '다음달') shift(1);
     else if (hint === '지난') { if (day > baseDay) shift(-1); }
     else if (hint === '오는' && day < baseDay) shift(1);
-    // "10월 3일부터 18일까지"의 끝 날짜는 같은 명시적 월을 따른다.
-    const range = /(?:(20\d\d)년\s*)?(\d{1,2})월\s*(\d{1,2})일\s*(?:부터|에서|[-~∼])\s*$/.exec(src.slice(0, m.index));
-    if (range) {
-      year = range[1] ? Number(range[1]) : baseYear;
-      month = Number(range[2]);
-      if (!range[1] && valid && Date.UTC(year, month - 1, Number(range[3])) < base.getTime() - 183 * 86400000) year++;
-    }
     out.add(iso(year, month, day));
   }
-  return [...out].sort();
+  return [...out].filter(day => {
+    const parsed = new Date(day);
+    return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0,10) === day;
+  }).sort();
 }
 
 /** 오늘(KST) — ISO 날짜 자리가 한국 날짜가 되도록 9시간 민 Date. 표기·시기 판정에만 쓴다. */
 export function kstToday(now = new Date()): Date {
   return new Date(now.getTime() + 9 * 3600 * 1000);
+}
+
+/** 뉴스 시각만 변환한다. 회차 날짜는 이미 한국 날짜로 이동한 Date다. */
+export function publishedKstDay(iso: string): string {
+  const shifted = kstToday(new Date(iso));
+  return Number.isFinite(shifted.getTime()) ? shifted.toISOString().slice(0, 10) : '';
 }
 
 /**
@@ -103,7 +120,7 @@ export function extractFutureMonths(text: string, publishedAt: string): string[]
   while ((m = re.exec(src))) {
     const month = Number(m[3]);
     if (month < 1 || month > 12) continue;
-    if (m[2] === '지난' || m[2] === '작년') continue;
+    if (m[2] === '지난' || m[2] === '작년' || /(?:지난해|그해|이듬해|당시)\s*$/.test(src.slice(0, m.index))) continue;
     let year = m[1] ? Number(m[1]) : base.getUTCFullYear();
     if (m[2] === '내년') year += 1;
     else if (m[2] === '오는' && month - 1 < base.getUTCMonth()) year += 1;
@@ -118,17 +135,19 @@ export function extractFutureMonths(text: string, publishedAt: string): string[]
 /** 카드의 시기 — 미래 날짜(달만이라도)가 있으면 NEXT, 최근 5일 안이면 NOW, 그 밖은 null(브리프 근거로만). */
 export function timingOfFact(fact: FactCard, today: Date): BriefTiming | null {
   const todayIso = today.toISOString().slice(0, 10);
+  const day = publishedKstDay(fact.publishedAt);
+  if (!day || day > todayIso) return null;
   if (fact.dates.some((d) => d > todayIso)) return 'NEXT';
-  if (extractFutureMonths(`${fact.title} ${fact.snippet}`, fact.publishedAt).some((d) => d.slice(0, 7) > todayIso.slice(0, 7))) return 'NEXT';
-  const age = today.getTime() - new Date(fact.publishedAt).getTime();
-  if (age >= 0 && age <= 5 * 24 * 3600 * 1000) return 'NOW';
+  if (extractFutureMonths(`${fact.title} ${fact.snippet}`, day).some((d) => d.slice(0, 7) > todayIso.slice(0, 7))) return 'NEXT';
+  // 예약·복구는 회차의 자정을 넘긴다. 시각끼리 빼면 같은 날 오전 9시 이후 발행분이 전부 빠진다.
+  if (Date.parse(todayIso) - Date.parse(day) <= 5 * 86400000) return 'NOW';
   return null;
 }
 
-/** 모델에게 주는 사실 묶음 — 분야당 상한, 최신순. */
+/** 앱·예약 공통. 같은 상한 안에서 먼저 읽을 기사만 바꾸고, 후순위 기사는 보충에 남긴다. */
 export function pickFactsForPrompt(facts: FactCard[], today: Date, limit = 18): FactCard[] {
-  return [...facts]
+  const eligible = facts
     .filter((f) => timingOfFact(f, today) !== null)
-    .sort((a, b) => b.publishedAt.localeCompare(a.publishedAt))
-    .slice(0, limit);
+    .map(fact => ({ fact, day: publishedKstDay(fact.publishedAt) }));
+  return orderReaderFacts(eligible, today.toISOString().slice(0, 10)).slice(0, Math.max(0, limit));
 }

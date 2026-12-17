@@ -6,9 +6,9 @@
  * 오픈 API로 실측하고(무료), 보드와 같은 황금비(검색량 ÷ 문서수)로 줄을 세운다.
  * 신규 황금을 먼저 발굴하고, 부족하면 최근 7일 추천을 다시 실측해 황금부터 보충한다.
  * 일반 100개가 차도 후보 예산 안에서 황금 탐색을 계속한다. 재추천에는 이전 날짜를 남긴다.
- * 계절 씨앗(month:M) 중 이번 달·다음 달 피크인 것은 seasonPeakMonth 로 표시한다 — '트래픽 몰릴 예정'.
- * 후보를 줄 세우는 순서(2026-11-08)는 따로다 — 피크가 다음 달·두 달 뒤인 시즌 씨앗을 먼저, 그 안에서는 최근 12일
- * 검색량 오름세(--volumeHistory 의 이력)가 큰 순. 이력이 없으면 오름세 0 이라 검색량 큰 순으로 떨어진다(today-picks-rising.js).
+ * 계절 씨앗(month:M) 중 이번 달·다음 달 피크인 것은 seasonPeakMonth 로 표시한다.
+ * 같은 등급·신규 여부 안에서 실생활 문제, 이번 달·다음 달 시기와 월간 검색량 변화를 함께 본다.
+ * 같은 우선순위 안에서 시즌 앞 오름세와 입찰가 등 기존 순서를 사용한다.
  * 자리(SERP)는 재지 않는다 — 그건 선점 회차가 브라이트데이터로 잰다. 그래서 파일에 그렇게 적는다.
  * 카드 답 검색어(날씨·프로필·시세)와 유통기한 짧은 말은 보드와 같은 가드로 뺀다.
  *
@@ -51,6 +51,7 @@ const { WINDOW_DAYS, normalizeKeyword, selectionHistory, updateHistory, candidat
 const { nicheBandFirst, selectNicheFirst, countFront, tierSummary, nichePolicy } = require('./today-picks-niche');
 const { upcomingMonths, seasonPeak, createRanker } = require('./today-picks-rising');
 const { parseHistory } = require('./today-picks-volume-history');
+const { createReaderPlan, routeTopic } = require('./today-picks-reader');
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
@@ -179,25 +180,33 @@ async function main() {
   let volumeHistory = null;
   try { volumeHistory = volumeHistoryPath && fs.existsSync(volumeHistoryPath) ? parseHistory(JSON.parse(fs.readFileSync(volumeHistoryPath, 'utf8'))) : null; } catch { volumeHistory = null; }
   const ranker = createRanker({ seeds: db.seeds, history: volumeHistory, now: new Date(startedAt) });
+  const reader = createReaderPlan({db,history:volumeHistory,now:new Date(startedAt)});
+  const rankCandidates = rows => reader.arrange(rows).sort(nicheBandFirst(()=>0));
   // 후보는 검색량 1만 미만부터 잰다(문서수는 재기 전엔 모르니 검색량이 아는 전부). 시즌 앞 · 오름세 순서는 각 묶음 안에서 산다.
   const poolOrder = nicheBandFirst(ranker.poolOrder);
-  console.log(`정렬 — 시즌 앞(${ranker.months.join('·')}월 피크) 씨앗 ${ranker.groupSize.toLocaleString('ko-KR')}개 먼저 · 그 안은 12일 오름세 큰 순(오름세 잰 것 ${ranker.movingCount.toLocaleString('ko-KR')}개, 이력 ${volumeHistory ? volumeHistory.entries.size.toLocaleString('ko-KR') : 0}개)`);
+  console.log(`정렬 — 등급 안에서 해결할 일과 시기 우선 · 시즌 앞(${ranker.months.join('·')}월 피크) 씨앗 ${ranker.groupSize.toLocaleString('ko-KR')}개(검색량 변화 ${ranker.movingCount.toLocaleString('ko-KR')}개)`);
 
   const requestedTopics=arg('topics').split(',').map(t=>t.trim()).filter(Boolean);
   const knownTopics=NAVER_BLOG_TOPICS.map((t)=>t.label);
   if(requestedTopics.some(t=>!knownTopics.includes(t)))throw new Error('알 수 없는 추천 주제');
   const topics=knownTopics.filter(t=>!requestedTopics.length||requestedTopics.includes(t));
   const byTopic = new Map(topics.map((t) => [t, []]));
+  const owner = new Map();
+  const selectedKeys = new Set();
+  // Give an explicit match precedence over a broad ad suggestion, even if the other topic runs earlier.
+  const belongs = (keyword,topic) => !selectedKeys.has(flat(keyword))
+    && (owner.get(flat(keyword)) || routeTopic(keyword,topic,topicOfSeed)) === topic;
   // 종목 이름만 친 말('삼성전자' · 'SK하이닉스')은 주가 카드가 답한다 — 창고의 '○○주가' 씨앗이 이름을 알려 준다.
   const listedNames = listedNamesFromSeeds(db.seeds);
   let listedDropped = 0;
   for (const s of db.seeds) {
-    if (!(s.searchVolume >= 500)) continue;
+    if (!Number.isFinite(s?.searchVolume) || s.searchVolume < 500 || s.svEstimated || s.pcSearchVolumeLt10 || s.mobileSearchVolumeLt10) continue;
     const kw = String(s.keyword || '');
     if (kw.length < 2 || kw.length > 15) continue;
     if (judgeAnswerCardKeyword(kw).answerCard || judgeEphemeralKeyword(kw).ephemeral) continue;
     if (isListedName(kw, listedNames)) { listedDropped += 1; continue; }
-    const t = topicOfSeed(s);
+    const t = routeTopic(kw,topicOfSeed(s),topicOfSeed);
+    if (t) owner.set(flat(kw),t);
     if (!t || !byTopic.has(t)) continue;
     byTopic.get(t).push(s);
   }
@@ -220,10 +229,11 @@ async function main() {
       searchVolume: '검색광고 키워드도구 월간 검색량 실측(PC+모바일)',
       documentCount: '네이버 블로그 오픈 API 문서수 실측 · 24시간 이내 실측은 재사용(행별 measuredAt)',
       daily: '신규 황금 우선 · 부족하면 최근 7일 추천을 다시 실측해 보충하고 재추천·이전 추천 날짜 표시(같은 날 회차는 이어 실을 수 있음)',
-      ratio: `검색량 ÷ 문서수 ${minRatio} 이상인 신규 황금 → 재측정한 재추천 황금 → 신규 일반 → 재추천 일반 순 · 각 황금 그룹 안에서는 실측 입찰가 높은 순 — 이 순서는 아래 등급(niche) 안에서 적용`,
+      ratio: `검색량 ÷ 문서수 ${minRatio} 이상인 신규 황금 → 재측정한 재추천 황금 → 신규 일반 → 재추천 일반 순 · 같은 등급·추천 이력 안에서 해결할 일과 시기를 먼저 보고, 황금은 동순위에서 실측 입찰가를 참고`,
+      volumeTrend: '같은 검색어의 과거·최근 검색광고 월간 검색량 비교(KST 창고 수집일 기준). 하루 검색량이나 방문자 수가 아니며 비교값이 없으면 생략',
       niche: '니치(황금비 기준 이상 · 월 검색량 1만 미만) → 고볼륨 저경쟁(월 검색량 1만+ · 문서 1만↓) → 일반(작은 말인데 황금비 미달) → 대형(월 검색량 1만+ · 문서 1만 초과) 순 · 니치와 고볼륨 저경쟁이 목표에 모자라면 주제의 nicheShortfall 에 모자란 수를 적고 나머지 칸은 행의 tier 로 구분한다(없는 말을 만들어 채우지 않는다)',
       bid: '네이버 검색광고 파워링크 3위 평균 입찰가 실측(PC · 모바일 중 큰 값) — 70원이면 3위 자리까지 광고 경쟁이 없다',
-      season: '이번 달·다음 달 피크인 계절 씨앗은 seasonPeakMonth 로 표시 — 트래픽 몰릴 예정',
+      season: '계절 씨앗의 이번 달·다음 달 주목 시기 표시. 실제 검색량 상승 여부는 별도 측정값으로 확인',
       depth: '월 평균 노출 검색광고 수 실측 · 0 이면 광고주가 없는 말',
       serp: '자리(상위 10개 정면 글·빈자리)는 재지 않았다 — 선점 회차가 브라이트데이터로 잰다',
     },
@@ -264,26 +274,33 @@ async function main() {
     };
   };
   const passesGuards = (kw) => kw.length >= 2 && kw.length <= 15 && !judgeAnswerCardKeyword(kw).answerCard && !judgeEphemeralKeyword(kw).ephemeral && !isListedName(kw, listedNames);
+  const chooseRows = (rows,orderGolden) =>
+    selectNicheFirst(rows,history,keep,minRatio,orderGolden,ranker.rowOrder,reader.arrange);
+  const publishRows = rows => {
+    for (const row of rows) selectedKeys.add(flat(row.keyword));
+    return rows.map(reader.withEvidence);
+  };
   // At most 384 expansion requests + 128 bid requests for 32 topics. Keep
   // the existing 550-call job ceiling while giving thin topics more seeds.
   let expansionRequests = 0;
   for (const t of topics) {
     currentTopic = t;
+    const suitable = kw => passesGuards(kw) && belongs(kw,t);
     const sameDayRows = !fresh && Number.isFinite(Date.parse(carried?.builtAt)) && new Date(Date.parse(carried?.builtAt) + 9 * 3600000).toISOString().slice(0, 10) === todayKst
       ? (carried?.topics?.find(topic => topic.topic === t)?.rows || []).filter(row =>
-        passesGuards(String(row.keyword)) && isOpen(row.keyword) && row.searchVolume >= 500
+        suitable(String(row.keyword)) && isOpen(row.keyword) && row.searchVolume >= 500
         && cachedMeasurement({count:row.documentCount,measuredAt:row.measuredAt})) : [];
     // 대형 황금만으로 목표가 찬 주제는 그대로 두지 않는다 — 니치 · 고볼륨 저경쟁이 목표만큼 있을 때만 이어 싣기로 건너뛴다.
     if (sameDayRows.length >= keep && (cacheOnly || countFront(sameDayRows,minRatio)>=keep)) {
-      const rows=selectNicheFirst(sameDayRows,history,keep,minRatio,orderGoldenByMoney,ranker.rowOrder);
+      const rows=publishRows(chooseRows(sameDayRows,orderGoldenByMoney));
       result.topics.push({topic:t,candidates:rows.length,measured:rows.length,golden:rows.filter(row=>row.ratio>=minRatio).length,targetCount:keep,shortfall:0,...tierSummary(rows,keep,minRatio),rows});
       reused+=rows.length;
       console.log(`  ${t} 유효한 ${rows.length}개 유지 — 부족한 주제만 추가 수집`);
       continue;
     }
     const prev = resumedTopics.get(t);
-    if (resumed?.selectionVersion === 2 && resumed?.round?.id === round.id && prev && countFront(prev.rows,minRatio) >= keep && prev.rows.length === keep && prev.rows.every(row => !history.has(flat(row.keyword)) && isOpen(row.keyword) && cachedMeasurement({count:row.documentCount,measuredAt:row.measuredAt}))) {
-      const rows=selectNicheFirst(prev.rows,history,keep,minRatio,orderGoldenByMoney,ranker.rowOrder);
+    if (resumed?.selectionVersion === 2 && resumed?.round?.id === round.id && prev && countFront(prev.rows,minRatio) >= keep && prev.rows.length === keep && prev.rows.every(row => suitable(String(row.keyword)) && !history.has(flat(row.keyword)) && isOpen(row.keyword) && cachedMeasurement({count:row.documentCount,measuredAt:row.measuredAt}))) {
+      const rows=publishRows(chooseRows(prev.rows,orderGoldenByMoney));
       result.topics.push({...prev,rows,targetCount:keep,shortfall:0,...tierSummary(rows,keep,minRatio)});
       console.log(`  ${t.padEnd(8)} 이전 결과 재사용 — 황금 ${prev.golden} 이미 찼다`);
       continue;
@@ -296,8 +313,8 @@ async function main() {
     // 선측정 = 직전 판 · 보관함 · 재고 · 선점 보드의 황금(어제 실린 말 제외). 재고가 크면 주제당 keep × 3 까지만 다시 잰다.
     const remembered = [...archivedGoldenRows(archivedBoards, t, minRatio), ...inventoryGoldenRows(inventory, t, minRatio, Date.parse(startedAt))];
     const priorCandidates=[...sameDayRows,...priorGoldenRows(carried, goldenBoard, t, minRatio, remembered)];
-    const prior = [...new Map(priorCandidates
-      .filter((c) => c.searchVolume>=500 && passesGuards(String(c.keyword)) && isOpen(c.keyword)).map(c=>[flat(c.keyword),c])).values()].slice(0, keep * 3);
+    const prior = rankCandidates([...new Map(priorCandidates
+      .filter((c) => c.searchVolume>=500 && suitable(String(c.keyword)) && isOpen(c.keyword)).map(c=>[flat(c.keyword),c])).values()]).slice(0, keep * 3);
     for (let at=0;at<prior.length;at+=4) {
       const measured=await Promise.all(prior.slice(at,at+4).map(async item=>({item,...await measureDocs(item)})));
       for(const row of measured)if(Number.isFinite(row.documentCount)&&row.documentCount>0)keepRow(toRow(row.item,row.documentCount,row.measuredAt));
@@ -307,7 +324,7 @@ async function main() {
     // 기본 목록(니치 + 고볼륨 저경쟁)에 드는 황금 수 — 대형 황금은 목표를 채워 주지 않는다(2026-11-15).
     const front = () => countFront(golden, minRatio);
     // 2) 창고 후보 — 신규를 먼저 측정한다. 부족할 때만 별도 예산 안에서 과거 추천을 오래된 순으로 잰다.
-    const pools = candidatePools(byTopic.get(t).filter(c=>!fresh || isOpen(c.keyword)), history, perTopic, poolOrder);
+    const pools = candidatePools(byTopic.get(t).filter(c=>belongs(c.keyword,t) && (!fresh || isOpen(c.keyword))), history, perTopic, poolOrder,rankCandidates);
     const cand = pools.fresh.filter((c) => isOpen(c.keyword) && !measuredKeys.has(flat(c.keyword)));
     for (let at=0;at<cand.length;) {
       const c=cand[at];
@@ -339,14 +356,14 @@ async function main() {
         try { list = await getNaverSearchAdKeywordSuggestions(searchAd, seed, 300); } catch (error) {
           console.log(`  !! ${t} 연관어(${seed}) — ${String((error && error.message) || error).slice(0, 70)}`);
         }
-        pool.push(...relatedCandidates(seed, list, { minVolume: 500, isOpen, measured: measuredKeys, guard: passesGuards,
+        pool.push(...relatedCandidates(seed, list, { minVolume: 500, isOpen, measured: measuredKeys, guard: suitable,
           requireSharedToken: !(focused[t]||[]).some(anchor=>flat(anchor)===flat(seed)) }));
         await sleep(gapMs);
       }
       const seenRelated = new Set();
       // 검색량 1만 미만 연관어부터 잰다 — 대형 연관어에 문서수 호출을 먼저 쓰지 않는다.
       const related = pool.sort(nicheBandFirst()).filter((c) => { const k = flat(c.keyword); if (seenRelated.has(k)) return false; seenRelated.add(k); return true; });
-      for (const c of related.slice(0, expandMeasure)) {
+      for (const c of rankCandidates(related).slice(0, expandMeasure)) {
         if (front() >= keep) break;
         const { documentCount, measuredAt, cached } = await measureDocs(c);
         if (Number.isFinite(documentCount) && documentCount > 0) {
@@ -360,18 +377,16 @@ async function main() {
     // 신규 탐색·확장을 마친 뒤에만 최근 추천을 다시 실측한다. 캐시 복구·강제 신규 모드는 보충하지 않는다.
     if (!fresh && !cacheOnly && front() < keep) {
       // 검색량 1만 미만 재추천 후보를 먼저 다시 잰다(같은 묶음 안은 원래 순서 — 정렬은 안정적이다). keep*3 상한은 그대로.
-      const repeatedCandidates=[...new Map([...priorCandidates,...pools.repeated]
-        .filter(c=>blocked.has(flat(c.keyword)) && c.searchVolume>=500 && passesGuards(String(c.keyword)) && !measuredKeys.has(flat(c.keyword)))
-        .map(c=>[flat(c.keyword),c])).values()].sort(nicheBandFirst(()=>0)).slice(0,keep*3);
+      const repeatedCandidates=rankCandidates([...new Map([...priorCandidates,...pools.repeated]
+        .filter(c=>blocked.has(flat(c.keyword)) && c.searchVolume>=500 && suitable(String(c.keyword)) && !measuredKeys.has(flat(c.keyword)))
+        .map(c=>[flat(c.keyword),c])).values()]).slice(0,keep*3);
       for(let at=0;at<repeatedCandidates.length && front()<keep;at+=4) {
         const measured=await Promise.all(repeatedCandidates.slice(at,at+4).map(async item=>({item,...await measureDocs(item,true)})));
         for(const row of measured)if(Number.isFinite(row.documentCount)&&row.documentCount>0)keepRow(toRow(row.item,row.documentCount,row.measuredAt));
         if(measured.some(row=>!row.cached))await sleep(gapMs);
       }
     }
-    // 시즌 앞(피크가 다음 달·두 달 뒤) 비황금을 오름세 큰 순으로 먼저, 그다음 황금비 순
-    others.sort(ranker.rowOrder);
-    const shown = selectNicheFirst([...golden,...others],history,keep,minRatio,undefined,ranker.rowOrder);
+    const shown = chooseRows([...golden,...others]);
     let bids = new Map();
     if (canBid && shown.length > 0) {
       try { bids = await getNaverSearchAdBidPairs(searchAd, shown.map((row) => row.keyword)); } catch (error) {
@@ -379,11 +394,12 @@ async function main() {
       }
     }
     const priced = (row) => ({ ...row, money: moneyBidOf(bids.get(bidKey(row.keyword))) });
-    // 등급(니치 → 고볼륨 저경쟁 → 일반 → 대형) 안에서 황금은 돈 되는 순(입찰가 구간 → 입찰가 → 황금비). 못 잰 것끼리는 예전처럼 황금비 순이다.
-    const selected = selectNicheFirst(shown.map(priced),history,keep,minRatio,orderGoldenByMoney,ranker.rowOrder);
+    // 같은 등급·신규 여부·독자 수요 안의 순서에만 입찰가를 사용한다.
+    const selected = selectNicheFirst(shown.map(priced),history,keep,minRatio,orderGoldenByMoney,ranker.rowOrder,reader.arrange);
     // 연관 황금 재료 = 이번 회차에 잰 황금 + 14일 재고 황금(그 주제) — 추가 호출 없음. 판에 실린 말은 연관에서 뺀다.
-    const relatedPool = [...golden, ...inventoryGoldenRows(inventory, t, minRatio, Date.parse(startedAt)).map((r) => ({ ...r, ratio: Math.round((r.searchVolume / r.documentCount) * 100) / 100 }))];
-    const rows = attachRelated(markUltra(selected, isGoldenSss), relatedPool, { minRatio, limit: 5, isUltra: isGoldenSss });
+    const relatedPool = [...golden, ...inventoryGoldenRows(inventory, t, minRatio, Date.parse(startedAt))
+      .filter(r=>suitable(String(r.keyword))).map((r) => ({ ...r, ratio: Math.round((r.searchVolume / r.documentCount) * 100) / 100 }))];
+    const rows = publishRows(attachRelated(markUltra(selected, isGoldenSss), relatedPool, { minRatio, limit: 5, isUltra: isGoldenSss }));
     const goldenCount=rows.filter(row=>row.ratio>=minRatio).length;
     result.topics.push({ topic: t, candidates: cand.length, measured: golden.length + others.length, golden: goldenCount, priorGolden, expandedGolden: expanded, targetCount:keep, shortfall:keep-rows.length, ...tierSummary(rows,keep,minRatio), rows });
     const repeated = rows.filter((r) => r.freshness.status === 'repeated').length;
