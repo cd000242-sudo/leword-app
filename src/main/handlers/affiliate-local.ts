@@ -1,10 +1,8 @@
 /**
- * 제휴 수집을 앱이 대신 돌린다 (2026-09-16).
+ * 제휴 수집 — 운영자가 버튼을 눌렀을 때만 돈다.
  *
- * 사장님 "매일마다 로그인해야되는거네".
- * 매일 로그인해야 하는 구조는 아니었는데 지금 구조가 그렇게 만들었다 — 갱신이 사장님 PC 수동 실행이라
- * 아무도 안 돌리면 쿠키가 방치돼 만료되고, 끊긴 걸 열흘간 아무도 몰랐다(실측 2026-09-16: 수집 241시간 전,
- * 표의 '바로쓰기' 0개). 앱이 하루 한 번 돌리면 세션이 계속 쓰여 연장되고, 정말 끊겼을 때만 알림이 뜬다.
+ * 2026-09-16 부터 앱이 하루 한 번 저절로 돌렸으나 2026-12-24 에 뺐다(사장님 "자동 수집 빼는 수정도 진행해주세요").
+ * 회원은 사이트의 단추로 자기 계정에서 직접 찾는다. 운영자 PC 의 쿠팡 상품 판 갱신만 정해진 간격으로 남는다.
  *
  * 어떻게:
  *   · 수집기(다른 에이전트 소관, 한 줄도 안 고친다)를 **앱 데이터 폴더로 복사해** 거기서 돌린다.
@@ -28,26 +26,23 @@ import {
   AFFILIATE_SCRIPT_FILES,
   AFFILIATE_STAGE_LABEL,
   buildAffiliatePlan,
-  isAffiliateRunDue,
   readAffiliateOutcome,
   type AffiliateStage,
 } from '../../utils/affiliate-local-plan';
 
 export const AFFILIATE_LOCAL_PROGRESS_CHANNEL = 'affiliate-local-progress';
 
-/** 새벽 몇 시 이후에 도는가. 자리 감시(05:00)·황금키워드(05:00) 뒤로 둔다 — 브라우저를 서로 뺏지 않게. */
-const RUN_HOUR = 6;
 const CHECK_EVERY_MS = 15 * 60 * 1000;
 const FIRST_CHECK_MS = 5 * 60 * 1000;
 /** 한 회차 상한. 수집 2~4분 + 자리·글감 재기가 길어야 한 시간이다. */
 const RUN_TIMEOUT_MS = 90 * 60 * 1000;
-const KST_MS = 9 * 60 * 60 * 1000;
 
 const DIR = () => path.join(app.getPath('userData'), 'affiliate-local');
 const STATE = () => path.join(DIR(), 'state.json');
 /** 이 파일의 컴파일본(dist/src/main/handlers)에서 네 칸 위 — 개발은 레포, 설치판은 app.asar. */
 const APP_ROOT = () => app.getAppPath();
 
+/** 'scheduled' 는 예전 기록에만 남아 있다. */
 type RunReason = 'manual' | 'scheduled';
 
 interface LastRun {
@@ -396,30 +391,22 @@ export async function runAffiliateCycle(reason: RunReason, options: { login?: bo
   }
 }
 
-/** 한국 시각 기준 지금 돌 차례인가 — 오늘 이미 돌았으면 안 돈다. */
-function isDue(state: LocalState, nowMs: number): boolean {
-  const hour = new Date(nowMs + KST_MS).getUTCHours();
-  if (hour < RUN_HOUR) return false;
-  return isAffiliateRunDue(state.lastRun?.at ?? null, nowMs, state.lastRun?.ok ?? true);
-}
-
-export function startAffiliateScheduler(): void {
+/**
+ * 운영자 PC 의 쿠팡 상품 판만 정해진 간격으로 새로 받는다.
+ * 토스 · 브랜드커넥트는 정해진 시각에 저절로 열지 않는다(2026-12-24) — 회원이 자기 계정에서 직접 찾는다.
+ */
+export function startCoupangBoardScheduler(): void {
   if (timer) return;
   const tick = () => {
-    if (isAffiliatePublishingEnabled(app.getPath('userData'))) {
-      void import('../coupang-affiliate-board').then(({ refreshOperatorCoupangBoard }) => refreshOperatorCoupangBoard(app.getPath('userData')))
-        .catch(() => console.warn('[제휴 자동] 쿠팡 상품 갱신 실패'));
-    }
-    if (running) return;
-    const state = readState();
-    if (!isDue(state, Date.now())) return;
-    void runAffiliateCycle('scheduled').catch((error: any) => console.warn('[제휴 자동] 회차 실패:', error?.message));
+    if (!isAffiliatePublishingEnabled(app.getPath('userData'))) return;
+    void import('../coupang-affiliate-board').then(({ refreshOperatorCoupangBoard }) => refreshOperatorCoupangBoard(app.getPath('userData')))
+      .catch(() => console.warn('[제휴 자동] 쿠팡 상품 갱신 실패'));
   };
   setTimeout(tick, FIRST_CHECK_MS);
   timer = setInterval(tick, CHECK_EVERY_MS);
 }
 
-export function stopAffiliateScheduler(): void {
+export function stopCoupangBoardScheduler(): void {
   if (!timer) return;
   clearInterval(timer);
   timer = null;

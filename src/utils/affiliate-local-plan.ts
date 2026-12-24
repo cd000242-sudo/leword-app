@@ -92,22 +92,6 @@ export function buildAffiliatePlan(input: AffiliatePlanInput): AffiliatePlan {
   };
 }
 
-const KST_MS = 9 * 60 * 60 * 1000;
-
-/** 한국 날짜(YYYY-MM-DD). 하루 한 번의 '하루'는 한국 날짜다. */
-function kstDay(ms: number): string {
-  return new Date(ms + KST_MS).toISOString().slice(0, 10);
-}
-
-/** 오늘(한국 날짜) 이미 돌았으면 안 돈다. 기록이 없거나 못 읽으면 돈다 — 안 도는 쪽이 더 나쁘다. */
-export function isAffiliateRunDue(lastRunAt: string | null | undefined, now: number, lastSucceeded = true): boolean {
-  if (!lastRunAt) return true;
-  const at = Date.parse(String(lastRunAt));
-  if (!Number.isFinite(at)) return true;
-  if (!lastSucceeded) return now - at >= 60 * 60 * 1000;
-  return kstDay(at) !== kstDay(now);
-}
-
 export interface AffiliateOutcome {
   /** 로그인이 끊겨 새 목록을 못 받았다. */
   needsLogin: boolean;

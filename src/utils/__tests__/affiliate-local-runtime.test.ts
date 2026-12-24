@@ -1,7 +1,7 @@
 import { EventEmitter } from 'events';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 const state = vi.hoisted(() => ({ files: new Map<string, string>(), spawns: [] as any[], code: 0, enrichCode: 0 }));
-vi.mock('electron', () => ({ app: { getPath: () => 'C:/affiliate-test-user' }, ipcMain: {}, Notification: { isSupported: () => false }, BrowserWindow: { getAllWindows: () => [] } }));
+vi.mock('electron', () => ({ app: { getPath: () => 'C:/affiliate-test-user', getAppPath: () => 'C:/app' }, ipcMain: {}, Notification: { isSupported: () => false }, BrowserWindow: { getAllWindows: () => [] } }));
 vi.mock('fs', () => ({
   readFileSync: (file: string) => {
     if (state.files.has(file)) return state.files.get(file);

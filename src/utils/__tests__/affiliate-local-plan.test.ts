@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   AFFILIATE_SCRIPT_FILES,
   buildAffiliatePlan,
-  isAffiliateRunDue,
   readAffiliateOutcome,
 } from '../affiliate-local-plan';
 
@@ -52,20 +51,6 @@ describe('제휴 자동 실행 계획', () => {
     expect(withRepo.env.NAVER_SITE_REPO).toBe('D:\\naver');
     const withoutRepo = buildAffiliatePlan({ workDir: 'C:\\data\\affiliate', siteRepo: null });
     expect(withoutRepo.env.NAVER_SITE_REPO).toBeUndefined();
-  });
-
-  it('하루 한 번만 돈다 — 오늘 이미 돌았으면 안 돈다', () => {
-    const now = Date.parse('2026-09-17T20:05:00+09:00');
-    expect(isAffiliateRunDue(null, now)).toBe(true);
-    expect(isAffiliateRunDue('2026-09-16T23:00:00+09:00', now)).toBe(true);
-    expect(isAffiliateRunDue('2026-09-17T09:00:00+09:00', now)).toBe(false);
-  });
-
-  it('오늘 실패한 실행도 한 시간 뒤에는 복구를 다시 시도한다', () => {
-    const now = Date.parse('2026-10-03T20:00:00+09:00');
-    expect(isAffiliateRunDue('2026-10-03T18:59:00+09:00', now, false)).toBe(true);
-    expect(isAffiliateRunDue('2026-10-03T19:30:00+09:00', now, false)).toBe(false);
-    expect(isAffiliateRunDue('2026-10-03T18:59:00+09:00', now, true)).toBe(false);
   });
 
   it('수집기가 로그인이 끊겼다고 말하면 그대로 알아듣는다', () => {

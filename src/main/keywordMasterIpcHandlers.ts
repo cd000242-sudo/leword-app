@@ -32,7 +32,7 @@ import { setupPostPlanHandlers, startPostPlanScheduler } from './handlers/post-p
 import { setupAdsenseBenchHandlers } from './handlers/adsense-bench';
 import { setupRealtimeNicheHandlers, stopRealtimeNicheScheduler } from './handlers/realtime-niche';
 import { startHomefeedScheduler, stopHomefeedScheduler } from './homefeed/scheduler';
-import { setupAffiliateLocalHandlers, startAffiliateScheduler, stopAffiliateScheduler } from './handlers/affiliate-local';
+import { setupAffiliateLocalHandlers, startCoupangBoardScheduler, stopCoupangBoardScheduler } from './handlers/affiliate-local';
 import { startShortentsCollector, stopShortentsCollector } from './shortents/collector';
 import { startShortentsUpcomingCollector, stopShortentsUpcomingCollector } from './shortents/upcoming-collector';
 import { setupTrendImportHandlers } from './handlers/trend-import';
@@ -113,7 +113,7 @@ export function stopMyLaneSchedulers(): void {
   stopAdvisorDailyScheduler();
   stopRealtimeNicheScheduler();
   stopHomefeedScheduler();
-  stopAffiliateScheduler();
+  stopCoupangBoardScheduler();
   stopShortentsCollector();
   stopShortentsUpcomingCollector();
   stopTopicBriefsScheduler();
@@ -237,13 +237,9 @@ export function setupKeywordMasterHandlers() {
   setupRealtimeNicheHandlers();
   // 홈판 신호(앱 전용, 2026-09-16) — 켜 두면 10분마다 실시간 이슈 스냅샷을 쌓아 스토리 창을 잰다(기본 꺼짐 · 사이트 탭에서 켠다).
   startHomefeedScheduler();
-  /*
-   * 제휴 수집(앱 전용, 2026-09-16) — 사장님 "매일마다 로그인해야되는거네".
-   * 갱신이 수동이라 아무도 안 돌리면 쿠키가 방치돼 만료되고, 끊긴 걸 열흘간 아무도 몰랐다.
-   * 하루 한 번(한국 06시 이후) 창 없이 돌려 세션을 살려 두고, 정말 끊겼을 때만 알림을 띄운다.
-   */
+  // 제휴 수집은 운영자 버튼으로만 돈다(2026-12-24 하루 한 번 자동 수집을 뺐다). 정해진 간격으로 도는 것은 운영자 PC 의 쿠팡 상품 판뿐이다.
   setupAffiliateLocalHandlers();
-  startAffiliateScheduler();
+  startCoupangBoardScheduler();
   // 숏텐츠 급상승(앱 전용, 2026-10-29) — 네이버 NOW 숏텐츠를 30분마다 받아 쌓고 가장 빠르게 뜨는 키워드를 사이트 공개 파일로 올린다.
   startShortentsCollector();
   // 곧 뜰 숏텐츠 후보(앱 전용, 2026-10-30) — 10분마다 급상승어를 뉴스로 재서 숏텐츠에 뜨기 전 후보와 적중 장부를 올린다.

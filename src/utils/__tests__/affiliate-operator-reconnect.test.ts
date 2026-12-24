@@ -66,7 +66,7 @@ it('창을 취소하면 기존 수집 프로필·상품·스페이스 ID를 유�
   expect(probe.publications).toHaveLength(0);
 });
 
-it('창을 닫자마자 같은 프로필에서 수집·보강·발행하며 다음 예약 회차도 해당 프로필을 사용한다', async () => {
+it('창을 닫자마자 같은 프로필에서 수집·보강·발행하며 다음 회차도 해당 프로필을 사용한다', async () => {
   await openOperatorPlatform('brandconnect', '333');
   probe.close();
   await vi.waitFor(() => expect(operatorCollectorState().running).toBe(false));
@@ -78,7 +78,7 @@ it('창을 닫자마자 같은 프로필에서 수집·보강·발행하며 다�
   expect(probe.publications).toHaveLength(1);
   expect(Object.keys(probe.publications[0].sites)).toEqual(['brandconnect']);
   expect(read(snapshot()).sites.toss.items[0].name).toBe('old-toss');
-  await runAffiliateCycle('scheduled');
+  await runAffiliateCycle('manual');
   const next = probe.stages.slice(3).filter(s => s.name === 'affiliate-refresh.js');
   expect(next.map(s => [s.platform, s.profile])).toEqual([['toss', work()], ['brandconnect', platformProfiles.brandconnect]]);
   expect(next[1].chrome).toBe(probe.stages[0].chrome);
