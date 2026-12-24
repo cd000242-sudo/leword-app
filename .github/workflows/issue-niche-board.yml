@@ -116,6 +116,9 @@ jobs:
 
       # npm ci 가 러너에서 걸린 전력이 있다(선점 보드) — 10분 제한 + 3회 재시도.
       - name: npm ci (행업 방어)
+        env:
+          # 이 회차는 브라우저를 쓰지 않는다. 크롬 내려받기에 회차마다 10분이 갔다(2026-12-24 실측).
+          PUPPETEER_SKIP_DOWNLOAD: 'true'
         run: |
           for i in 1 2 3; do
             timeout 600 npm ci && exit 0
