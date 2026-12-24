@@ -533,7 +533,8 @@ jobs:
             --signals=signals.json \
             --maxPerRun=1200 \
             --withStructure \
-            --fetcher=direct
+            --fetcher=direct \
+            --pageGapMs=4000
 
       # 에이전트 보강 — 회차마다 두뇌가 개입한다(사장님 지시: "하나하나 에이전트가").
       #

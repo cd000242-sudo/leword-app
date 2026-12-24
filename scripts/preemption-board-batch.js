@@ -43,7 +43,9 @@ const { createDirectSerpReader } = require('../src/utils/direct-serp-fetch');
  * 사장님 "황금키워드도 직접 여는 방식으로 바꿔주세요". 받는 원문이 같아 판정은 그대로다.
  */
 const FETCHER = (process.argv.find((a) => a.startsWith('--fetcher=')) || '').slice('--fetcher='.length) || 'brightdata';
-const directReader = createDirectSerpReader();
+// --pageGapMs: a full round opens some 660 pages; on 2026-12-24 Naver refused after about 380 pages opened 2 seconds apart.
+const pageGapMs = Number((process.argv.find((value) => value.startsWith('--pageGapMs=')) || '').split('=')[1]) || undefined;
+const directReader = createDirectSerpReader({ gapMs: pageGapMs });
 const FETCHERS = {
   brightdata: (url) => brightDataFetch(url, FEATURE, { zone: ZONE }),
   local: (url) => localSerpFetch(url),
