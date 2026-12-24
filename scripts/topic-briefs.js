@@ -4,7 +4,7 @@
  *
  * 흐름: 분야별 뉴스 질의(오픈 API, 무료) → 사실 카드(제목·요약·발행일·날짜) → 에이전트(클로드 CLI: 로컬 로그인 또는
  * CI OAuth)가 카드 **안에서만** 글감을 고름 → 검증기(카드 인용·날짜 근거·시기) → 핵심 검색어의 검색량 실측(검색광고)
- * → 자리 실측(--serp=local 이면 내 크로미엄, brightdata 면 BD, none 이면 미측정) → JSON.
+ * → 자리 실측(--serp=direct 면 검색 화면 직접 열기, local 이면 내 크로미엄, brightdata 면 BD, none 이면 미측정) → JSON.
  * 추정치는 없다: 검색량·정면 글 수는 실측이고, 적합성은 정면 글 수의 표기일 뿐이며, 안 쟀으면 '미측정'이다.
  *
  * 쓰기:
@@ -50,7 +50,7 @@ async function main() {
   if ([...requestedFields, ...(mainCategories || [])].some(name => !BRIEF_FIELDS.some(item => item.field === name))) throw new Error('알 수 없는 글감 분야입니다.');
   const policy = buildTopicBriefPolicy({ goal: Number(arg('goal')) || undefined, mainCategories,
     weights: requestedFields.length ? Object.fromEntries(BRIEF_FIELDS.map(({field}) => [field, requestedFields.includes(field) ? 1 : 0])) : mainCategories ? Object.fromEntries(mainCategories.map(field => [field, 1])) : undefined }); // 사장님 2026-09-09: 주제마다 5개 이상
-  const serpMode = arg('serp', 'none'); // local | brightdata | none
+  const serpMode = arg('serp', 'none'); // direct | local | brightdata | none
   const maxSerp = Number(arg('maxSerp')) || 40;
   /*
    * 회차는 **어느 예약이 발동했는지**로 정한다 — 시계로 정하면 늦은 예약이 남의 회차를 잡아먹는다.
@@ -251,6 +251,11 @@ async function main() {
     if (serpMode === 'local') {
       const { localSerpFetch, closeLocalSerpFetch } = require('../src/utils/local-serp-fetch');
       fetchPage = localSerpFetch; close = closeLocalSerpFetch;
+    } else if (serpMode === 'direct') {
+      // 유료 중계 없이 같은 화면을 바로 연다(2026-12-24, 사장님 승인). 세 번 연속 거절이면 스스로 멈춘다.
+      const reader = require('../src/utils/direct-serp-fetch').createDirectSerpReader();
+      fetchPage = (url) => reader.fetch(url);
+      close = async () => { const st = reader.stats(); console.log(`  직접 열기    ${st.pages}장 · 거절 ${st.refusals}회`); };
     } else if (serpMode === 'brightdata') {
       // 기능 'briefs' 장부로 센다(선점 'golden' 과 분리). 상한은 워크플로의 FEATURE_CAPS(월 400). 사장님 승인 2026-09-09.
       const { brightDataFetch } = require('../src/utils/brightdata-client');

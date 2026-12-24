@@ -62,10 +62,11 @@ describe('오늘의 글감 워크플로', () => {
         expect(workflow).toMatch(/timeout-minutes:\s*110/);
     });
 
-    it('자리 실측은 BD 로 회차 글감 전부(상한 80, 달 8,000 — 사장님 2026-09-09 오후) — 기능 briefs 장부를 사이트 레포에 두고 표와 함께 커밋한다', () => {
-        expect(/SERP_MODE:\s*\$\{\{\s*github\.event\.inputs\.serp\s*\|\|\s*'brightdata'\s*\}\}/.test(workflow)).toBe(true);
+    it('자리 실측은 검색 화면을 직접 열어 회차 글감 전부(상한 80, 2026-12-24) — 닫힌 유료 계정의 열쇠를 요구하지 않는다', () => {
+        expect(/SERP_MODE:\s*\$\{\{\s*github\.event\.inputs\.serp\s*\|\|\s*'direct'\s*\}\}/.test(workflow)).toBe(true);
         expect(/MAX_SERP:\s*\$\{\{\s*github\.event\.inputs\.maxSerp\s*\|\|\s*'80'\s*\}\}/.test(workflow)).toBe(true);
-        expect(/BRIGHTDATA_TOKEN:\s*\$\{\{\s*secrets\.BRIGHTDATA_TOKEN\s*\}\}/.test(workflow)).toBe(true);
+        expect(workflow).not.toContain('secrets.BRIGHTDATA_TOKEN');
+        expect(fs.readFileSync(path.join(root, 'scripts', 'topic-briefs.js'), 'utf8')).toContain("serpMode === 'direct'");
         expect(workflow).toContain('LEWORD_BRIGHTDATA_QUOTA_STATE_FILE: ${{ github.workspace }}/site/data/brightdata-quota-briefs.json');
         expect(workflow).toContain('LEWORD_BRIGHTDATA_FEATURE_CAPS: \'{"briefs":3400}\'');
         expect(workflow).toContain('git add data/brightdata-quota-briefs.json');

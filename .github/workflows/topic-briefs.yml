@@ -4,7 +4,7 @@ name: 오늘의 글감 (하루 3회차)
 # 분야별로 네이버 뉴스 API 기사를 실측해 사실 카드를 만들고, 클로드 CLI(구독 OAuth)가 카드 안에서만 글감을 고르며,
 # 검증기가 카드에 없는 날짜·숫자를 떨어뜨린다. 검색량은 검색광고 실측.
 #
-# 자리(SERP) 실측은 Bright Data 로 회차 글감 전부(상한 80, 검색량 큰 순, 앞 회차가 잰 검색어는 재활용) — 사장님 승인 2026-09-09 오후.
+# 자리(SERP) 실측은 검색 화면을 직접 열어(2026-12-24, 유료 계정이 닫혀 바꿈) 회차 글감 전부(상한 80, 검색량 큰 순, 앞 회차가 잰 검색어는 재활용) — 사장님 승인 2026-09-09 오후.
 # 기능 'briefs' 장부는 사이트 레포 data/brightdata-quota-briefs.json 에 두고 표와 함께 커밋한다(회차마다 새 러너라 파일이 기억이다).
 # 달 상한 12,000 — 핵심 80 + 대안 검색어 70(낮음·보통 글감의 좁은 검색어 자리 실측, 사장님 2026-09-09 오후) × 3회. 무료 5,000 을 넘는 몫은 유료(약 $1.5/1,000) — 황금(달 4,000)·실검(1,100)과 합쳐 약 $11.
 #
@@ -49,8 +49,8 @@ on:
   workflow_dispatch:
     inputs:
       serp:
-        description: '자리 실측 — brightdata(기본, 회차 최대 maxSerp 건) | none(미측정으로 발행)'
-        default: 'brightdata'
+        description: '자리 실측 — direct(기본, 검색 화면 직접 열기, 회차 최대 maxSerp 건) | none(미측정으로 발행)'
+        default: 'direct'
         required: false
       maxSerp:
         description: '자리 실측 상한(건) — 기본 80 = 회차 글감 전부'
@@ -105,7 +105,6 @@ jobs:
           REQUIRED: |
             NAVER_CLIENT_ID=${{ secrets.NAVER_CLIENT_ID != '' }}
             NAVER_CLIENT_SECRET=${{ secrets.NAVER_CLIENT_SECRET != '' }}
-            BRIGHTDATA_TOKEN=${{ secrets.BRIGHTDATA_TOKEN != '' }}
             SITE_REPO_SSH_KEY=${{ secrets.SITE_REPO_SSH_KEY != '' }}
         run: |
           missing=0
@@ -139,8 +138,7 @@ jobs:
           NAVER_SEARCH_AD_ACCESS_LICENSE: ${{ secrets.NAVER_SEARCH_AD_ACCESS_LICENSE }}
           NAVER_SEARCH_AD_SECRET_KEY: ${{ secrets.NAVER_SEARCH_AD_SECRET_KEY }}
           NAVER_SEARCH_AD_CUSTOMER_ID: ${{ secrets.NAVER_SEARCH_AD_CUSTOMER_ID }}
-          BRIGHTDATA_TOKEN: ${{ secrets.BRIGHTDATA_TOKEN }}
-          BRIGHTDATA_ZONE: ${{ secrets.BRIGHTDATA_ZONE }}
+          # 장부·상한 값은 남겨 둔다: 이웃 레인이 이 장부를 읽고, 되돌릴 때 상한이 그대로 살아 있어야 한다.
           LEWORD_BRIGHTDATA_QUOTA_STATE_FILE: ${{ github.workspace }}/site/data/brightdata-quota-briefs.json
           # 같은 계정을 쓰는 다른 레인의 장부 — 읽기만 한다(상한을 합계로 보기 위해).
           LEWORD_BRIGHTDATA_QUOTA_PEER_FILES: ${{ github.workspace }}/data/brightdata-quota-state.json,${{ github.workspace }}/site/data/brightdata-quota-issue.json,${{ github.workspace }}/site/data/brightdata-quota-homefeed.json
@@ -175,7 +173,7 @@ jobs:
           LEWORD_BRIGHTDATA_FREE_CEILING: '5000'
           LEWORD_BRIGHTDATA_PAID_OVERAGE: '12500'
           LEWORD_BRIGHTDATA_FEATURE_CAPS: '{"briefs":3400}'
-          SERP_MODE: ${{ github.event.inputs.serp || 'brightdata' }}
+          SERP_MODE: ${{ github.event.inputs.serp || 'direct' }}
           MAX_SERP: ${{ github.event.inputs.maxSerp || '80' }}
           SKIP_IF_DONE: ${{ (github.event_name == 'schedule' || github.event.inputs.respectDone == 'true') && 'true' || 'false' }}
         run: |

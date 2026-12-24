@@ -11,14 +11,14 @@ name: 실검 틈새 보드 발굴 (하루 3회)
 # 황금키워드보드와 같은 방식이다: 사장님 CI 가 돌리고 정적 JSON 을 사이트
 # 레포에 발행하며, 방문자는 보기만 한다.
 #
-# 회차 = 발굴(헌터) → 자리 실측(Bright Data, 회차당 12건) → 황금 보강(enrich-board.js,
+# 회차 = 발굴(헌터) → 자리 실측(검색 화면 직접 열기, 회차당 20건) → 황금 보강(enrich-board.js,
 # 황금키워드보드와 같은 보강기: 지식인·연관 실측 풀·서브키워드·AI 제목·30일 추세·수익
 # 판정) → 발행. 보강은 실패해도 회차를 죽이지 않는다 — 실측 행만으로 발행한다.
 #
 # 틈새 = 트래픽(검색광고 검색량 300+, 수요 상승중이면 100+) · 수요(데이터랩 7일 실측 +
 # 문서수 20,000↓) · 자리(블로그탭 상위 10 정면글 0건) 세 실측을 다 통과한 키워드다.
-# 자리만 Bright Data(유료 쿼터) 라 회차당 상한 12건 = 하루 36 · 달 ≤1,116 — 무료 5,000
-# 안이고 기능 상한 'issue' 1,100 으로 잠근다. 잰 자리는 48시간 캐시로 다시 안 센다.
+# 자리는 검색 화면을 직접 연다(2026-12-24, 유료 계정이 닫혀 바꿈). 회차당 상한 20건이고
+# 잰 자리는 48시간 캐시로 다시 안 연다.
 #
 # 문서수 상한을 3,000 → 20,000 으로 올린 이유(2026-09-09 회차 원장 213행 실측):
 #   트래픽을 통과한 70건 중 68건이 '문서수 3,000 초과' 하나로 떨어졌다. 실검 키워드는
@@ -60,7 +60,7 @@ on:
         description: 이월 행 재보강 AI 호출 상한(행 단위)
         default: '30'
       maxSlots:
-        description: 자리 실측(Bright Data) 회차당 상한 — 0 이면 캐시·판정만
+        description: 자리 실측 회차당 상한 — 0 이면 캐시·판정만
         default: '20'
       docCountMax:
         description: 수요 게이트 문서수 상한 — 이 위는 경쟁이 두껍다고 보고 자리를 안 잰다
@@ -134,7 +134,6 @@ jobs:
             NAVER_SEARCH_AD_ACCESS_LICENSE=${{ secrets.NAVER_SEARCH_AD_ACCESS_LICENSE != '' }}
             NAVER_SEARCH_AD_SECRET_KEY=${{ secrets.NAVER_SEARCH_AD_SECRET_KEY != '' }}
             SITE_REPO_SSH_KEY=${{ secrets.SITE_REPO_SSH_KEY != '' }}
-          HAS_BRIGHTDATA: ${{ secrets.BRIGHTDATA_TOKEN != '' }}
         run: |
           missing=0
           while IFS='=' read -r name present; do
@@ -147,9 +146,6 @@ jobs:
           if [ "$missing" -eq 1 ]; then
             echo '회차를 돌리기 전에 멈춘다. 저장소 Settings → Secrets 에서 채울 것.'
             exit 1
-          fi
-          if [ "$HAS_BRIGHTDATA" != 'true' ]; then
-            echo '::warning::BRIGHTDATA_TOKEN 없음 — 자리(블로그탭 상위 10)를 못 재니 이번 회차 틈새는 0 이고 대기 행은 발행되지 않는다.'
           fi
           echo '필수 시크릿 확인됨.'
 
@@ -189,7 +185,7 @@ jobs:
           path: site
 
       # 틈새의 세 번째 게이트 — 블로그탭 상위 10 에 정면 대응 글이 0건인가(serp-winnability).
-      # 네이버 HTML 은 Bright Data 로만 받으니 회차당 상한(12건)만큼 검색량 큰 순으로 재고,
+      # 검색 화면을 직접 열어 회차당 상한(20건)만큼 검색량 큰 순으로 재고,
       # 못 잰 행은 대기로 남아 발행되지 않는다. 직전 발행본의 선점 후보가 재측정으로 검색량
       # 하한을 넘겼으면 여기서 같이 재어 틈새로 승격한다. AI 호출 없음.
       # 쿼터 장부·캐시는 사이트 레포 data/ 에 두고 커밋한다 — 회차마다 새 러너라 파일이 기억이다.
@@ -198,8 +194,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 15
         env:
-          BRIGHTDATA_TOKEN: ${{ secrets.BRIGHTDATA_TOKEN }}
-          BRIGHTDATA_ZONE: ${{ secrets.BRIGHTDATA_ZONE }}
+          # 장부·상한 값은 남겨 둔다: 이웃 레인이 이 장부를 읽고, 되돌릴 때 상한이 그대로 살아 있어야 한다.
           LEWORD_BRIGHTDATA_QUOTA_STATE_FILE: ${{ github.workspace }}/site/data/brightdata-quota-issue.json
           # 같은 계정을 쓰는 다른 레인의 장부 — 읽기만 한다(상한을 합계로 보기 위해).
           LEWORD_BRIGHTDATA_QUOTA_PEER_FILES: ${{ github.workspace }}/data/brightdata-quota-state.json,${{ github.workspace }}/site/data/brightdata-quota-briefs.json,${{ github.workspace }}/site/data/brightdata-quota-homefeed.json
@@ -245,7 +240,8 @@ jobs:
             --cache=site/data/issue-slot-cache.json \
             --ledgerOut=issue-board-slotted.json \
             --picksOut=issue-board-picks-slotted.json \
-            --max=${{ github.event.inputs.maxSlots || '20' }}
+            --max=${{ github.event.inputs.maxSlots || '20' }} \
+            --fetcher=direct
           # JSON 이 온전할 때만 원장·발행 입력에 덮는다.
           node -e "JSON.parse(require('fs').readFileSync('issue-board-slotted.json','utf8'))" \
             && cp issue-board-slotted.json issue-board.json

@@ -171,11 +171,11 @@ describe('실검 틈새 보드 워크플로', () => {
       expect(stepIndex('사이트 레포 체크아웃')).toBeLessThan(stepIndex(STEP));
     });
 
-    it('Bright Data 토큰·존·쿼터 장부·기능 상한을 받고, 구독 토큰은 받지 않는다', () => {
+    it('검색 화면을 직접 열고(2026-12-24), 닫힌 유료 계정의 열쇠도 구독 토큰도 받지 않는다', () => {
       const slot = workflow.slice(stepIndex(STEP), stepIndex('황금 보강 (지식인·연관 풀·제목·추세·수익)'));
       expect(slot).toContain('scripts/serp-slot-issue-board.js');
-      expect(slot).toContain('BRIGHTDATA_TOKEN: ${{ secrets.BRIGHTDATA_TOKEN }}');
-      expect(slot).toContain('BRIGHTDATA_ZONE: ${{ secrets.BRIGHTDATA_ZONE }}');
+      expect(slot).toContain('--fetcher=direct');
+      expect(workflow).not.toContain('secrets.BRIGHTDATA_TOKEN');
       expect(slot).toContain('LEWORD_BRIGHTDATA_QUOTA_STATE_FILE: ${{ github.workspace }}/site/data/brightdata-quota-issue.json');
       expect(slot).toMatch(/LEWORD_BRIGHTDATA_FEATURE_CAPS: '\{"issue":1300\}'/);
       expect(slot).not.toContain('CLAUDE_CODE_OAUTH_TOKEN');
