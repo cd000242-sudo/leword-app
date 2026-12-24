@@ -31,6 +31,7 @@ function harness(documentCount: number | null, cache: Record<string, unknown> = 
     if (id === 'path') return path;
     if (id.includes('load-project-env')) return { loadProjectEnv: () => {} };
     if (id.includes('today-picks-rounds')) return rounds;
+    if (id.includes('today-picks-budget')) return require('../../../scripts/today-picks-budget');
     if (id.includes('today-picks-selection')) return require('../../../scripts/today-picks-selection');
     if (id.includes('today-picks-expand')) return require('../../../scripts/today-picks-expand');
     if (id.includes('today-picks-inventory')) return require('../../../scripts/today-picks-inventory');
@@ -118,6 +119,18 @@ describe('추천 생성과 발행 경계', () => {
     expect(h.calls()).toBe(2);
     expect(rows.map((r:any)=>r.keyword)).toEqual(['새말','최근황금']);
     expect(rows[1]).toMatchObject({documentCount:200,freshness:{status:'repeated',lastShownAt:prior}});
+  });
+  it('제 몫의 시간이 다 되면 더 찾기를 멈추되 목록은 채워 발행한다',async()=>{
+    const seeds=Array.from({length:60},(_,i)=>({keyword:`시험낱말${i}`,searchVolume:1000,source:'hint'}));
+    const alwaysLate={createTimeBudget:()=>({startTopic:()=>{},spent:(measured:number)=>measured>=10,cutTopics:()=>1})};
+    const args=['--perTopic=60','--budgetMinutes=1'];
+    const slow=harness(5000,{},null,args,seeds,'--keep=10',null,{},{'today-picks-budget':alwaysLate});
+    await slow.run();
+    expect(JSON.parse(slow.output()).topics[0].rows).toHaveLength(10);
+    expect(slow.calls()).toBeLessThan(20);
+    const free=harness(5000,{},null,['--perTopic=60'],seeds,'--keep=10');
+    await free.run();
+    expect(free.calls()).toBeGreaterThanOrEqual(60);
   });
   it('재측정 결과 황금 조건을 잃은 재추천은 신규 일반 후보보다 앞서지 않는다',async()=>{
     const prior=new Date(Date.now()-86400000).toISOString();

@@ -46,6 +46,7 @@ const { isGoldenSss } = require('../src/utils/grade');
 const { bidKey, moneyBidOf, orderGoldenByMoney } = require('../src/utils/money-keywords');
 const { EnvironmentManager } = require('../src/utils/environment-manager');
 const { roundAt, cachedMeasurement, canPublish, describeChanges } = require('./today-picks-rounds');
+const { createTimeBudget } = require('./today-picks-budget');
 const { WINDOW_DAYS, normalizeKeyword, selectionHistory, updateHistory, candidatePools, priorGoldenRows, completeRound, blockedKeywords, archivedGoldenRows } = require('./today-picks-selection');
 // 니치 우선(2026-11-15 사장님 "대형키워드가 많네. 니치키워드를 기본으로") — 기준 숫자·등급 정의는 today-picks-niche.js.
 const { nicheBandFirst, selectNicheFirst, countFront, tierSummary, nichePolicy } = require('./today-picks-niche');
@@ -283,8 +284,11 @@ async function main() {
   // At most 384 expansion requests + 128 bid requests for 32 topics. Keep
   // the existing 550-call job ceiling while giving thin topics more seeds.
   let expansionRequests = 0;
+  // --budgetMinutes: 남은 시간을 남은 주제에 나눠 준다. 없으면 예전처럼 끝까지 잰다(today-picks-budget.js).
+  const budget = createTimeBudget({ minutes: Number(arg('budgetMinutes')) || 0, topics: topics.length, keep });
   for (const t of topics) {
     currentTopic = t;
+    budget.startTopic();
     const suitable = kw => passesGuards(kw) && belongs(kw,t);
     const sameDayRows = !fresh && Number.isFinite(Date.parse(carried?.builtAt)) && new Date(Date.parse(carried?.builtAt) + 9 * 3600000).toISOString().slice(0, 10) === todayKst
       ? (carried?.topics?.find(topic => topic.topic === t)?.rows || []).filter(row =>
@@ -309,13 +313,14 @@ async function main() {
     const others = []; // 비황금 — 황금이 모자라면 황금비 순으로 뒤를 채운다
     const measuredKeys = new Set();
     const keepRow = (row) => { measuredKeys.add(flat(row.keyword)); if (row.ratio >= minRatio) golden.push(row); else others.push(row); };
+    const outOfTime = (part) => budget.spent(golden.length + others.length, part);
     // 1) 이미 황금으로 잰 말(직전 판 · 선점 보드)을 먼저 — 오래된 실측은 다시 잰다. 황금이 아니게 됐으면 채움으로 내려간다.
     // 선측정 = 직전 판 · 보관함 · 재고 · 선점 보드의 황금(어제 실린 말 제외). 재고가 크면 주제당 keep × 3 까지만 다시 잰다.
     const remembered = [...archivedGoldenRows(archivedBoards, t, minRatio), ...inventoryGoldenRows(inventory, t, minRatio, Date.parse(startedAt))];
     const priorCandidates=[...sameDayRows,...priorGoldenRows(carried, goldenBoard, t, minRatio, remembered)];
     const prior = rankCandidates([...new Map(priorCandidates
       .filter((c) => c.searchVolume>=500 && suitable(String(c.keyword)) && isOpen(c.keyword)).map(c=>[flat(c.keyword),c])).values()]).slice(0, keep * 3);
-    for (let at=0;at<prior.length;at+=4) {
+    for (let at=0;at<prior.length && !outOfTime();at+=4) {
       const measured=await Promise.all(prior.slice(at,at+4).map(async item=>({item,...await measureDocs(item)})));
       for(const row of measured)if(Number.isFinite(row.documentCount)&&row.documentCount>0)keepRow(toRow(row.item,row.documentCount,row.measuredAt));
       if(measured.some(row=>!row.cached))await sleep(gapMs);
@@ -329,7 +334,8 @@ async function main() {
     for (let at=0;at<cand.length;) {
       const c=cand[at];
       // 신규가 충분하면 반복 후보는 재지 않는다. 니치·고볼륨 저경쟁 황금이 목표만큼 차면 조기 종료한다(후보 상한 perTopic 은 그대로).
-      if (front() >= keep) break;
+      // 시간이 모자라면 몫의 70%에서 멈춰, 전에 황금이던 말을 다시 재는 단계에 나머지를 남긴다.
+      if (front() >= keep || outOfTime(0.7)) break;
       const batch=cand.slice(at,at+Math.min(4,Math.max(1,keep-front())));
       at+=batch.length;
       const measured=await Promise.all(batch.map(async item=>({item,...await measureDocs(item)})));
@@ -341,7 +347,7 @@ async function main() {
      * 황금이 목표에 못 미치면 그날 황금(없으면 큰 후보)을 씨앗으로 검색광고 연관어를 받아(검색량 동봉) 문서 수만 잰다.
      */
     let expanded = 0;
-    if (canBid && expandSeedCount > 0 && front() < keep && typeof getNaverSearchAdKeywordSuggestions === 'function') {
+    if (canBid && expandSeedCount > 0 && front() < keep && !outOfTime(0.7) && typeof getNaverSearchAdKeywordSuggestions === 'function') {
       const pool = [];
       const focused={영화:['영화','영화추천'],음악:['음악','노래','악기'],
         드라마:['드라마','한국드라마','중국드라마','일본드라마','미국드라마','넷플릭스드라마','티빙드라마','디즈니플러스드라마','드라마추천','완결드라마',
@@ -364,7 +370,7 @@ async function main() {
       // 검색량 1만 미만 연관어부터 잰다 — 대형 연관어에 문서수 호출을 먼저 쓰지 않는다.
       const related = pool.sort(nicheBandFirst()).filter((c) => { const k = flat(c.keyword); if (seenRelated.has(k)) return false; seenRelated.add(k); return true; });
       for (const c of rankCandidates(related).slice(0, expandMeasure)) {
-        if (front() >= keep) break;
+        if (front() >= keep || outOfTime(0.85)) break;
         const { documentCount, measuredAt, cached } = await measureDocs(c);
         if (Number.isFinite(documentCount) && documentCount > 0) {
           const before = golden.length;
@@ -380,7 +386,7 @@ async function main() {
       const repeatedCandidates=rankCandidates([...new Map([...priorCandidates,...pools.repeated]
         .filter(c=>blocked.has(flat(c.keyword)) && c.searchVolume>=500 && suitable(String(c.keyword)) && !measuredKeys.has(flat(c.keyword)))
         .map(c=>[flat(c.keyword),c])).values()]).slice(0,keep*3);
-      for(let at=0;at<repeatedCandidates.length && front()<keep;at+=4) {
+      for(let at=0;at<repeatedCandidates.length && front()<keep && !outOfTime();at+=4) {
         const measured=await Promise.all(repeatedCandidates.slice(at,at+4).map(async item=>({item,...await measureDocs(item,true)})));
         for(const row of measured)if(Number.isFinite(row.documentCount)&&row.documentCount>0)keepRow(toRow(row.item,row.documentCount,row.measuredAt));
         if(measured.some(row=>!row.cached))await sleep(gapMs);
@@ -431,6 +437,7 @@ async function main() {
   }
   const total = result.topics.reduce((n, t) => n + t.rows.length, 0);
   const goldenTotal = result.topics.reduce((n, t) => n + t.golden, 0);
+  if (budget.cutTopics() > 0) console.log(`시간 나눠 쓰기 — ${budget.cutTopics()}개 주제는 제 몫의 시간까지만 더 찾았다(목록은 모두 채움)`);
   console.log(`끝 — 행 ${total} · 황금 비율 ${goldenTotal} · 채움 ${total - goldenTotal} · 오픈 API 호출 ${calls} → ${outPath}`);
   process.exit(0);
 }

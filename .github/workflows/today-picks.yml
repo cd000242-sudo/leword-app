@@ -64,7 +64,9 @@ jobs:
     needs: guard
     if: ${{ needs.guard.outputs.skip != 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 150  # 2026-09-09 실측: 40분에 32주제 중 15주제(호출 2,141) — 문서수 실측이 주제당 2~3분
+    # 뽑기는 스스로 130분에 끝낸다(--budgetMinutes). 앞의 창고 갱신 약 22분 · 뒤의 창고 훑기 약 14분을 더한 여유.
+    # 2026-12-24: 150분에 잘려 여섯 회차가 32주제 중 31주제를 재고도 하나도 못 실었다.
+    timeout-minutes: 190
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -187,7 +189,7 @@ jobs:
         # (창고 갱신 build-seed-db 는 장부를 거치지 않고 하루 첫 회차에 직접 ~1,870콜 — 상한 표에 안 잡힌다, 2026-10-11 실측)
         run: |
           generate() {
-            node scripts/today-picks.js --out=today-picks.json --perTopic=800 --archive=site/spa/public/data/today-picks-archive --expandSeeds=40 --expandMeasure=300 --inventory=.today-picks-inventory/inventory.json --keep=100 --minRatio=1 --carry=site/spa/public/data/today-picks.json --goldenBoard=site/spa/public/data/preemption-board.json --measurementCache=.today-picks-cache/documents.json --volumeHistory=data/seed-volume-history.json --respectDone=${{ (github.event_name == 'schedule' || github.event.inputs.respectDone == 'true') && 'true' || 'false' }} --fresh=${{ github.event.inputs.fresh == 'true' && 'true' || 'false' }} "$@"
+            node scripts/today-picks.js --out=today-picks.json --perTopic=800 --archive=site/spa/public/data/today-picks-archive --expandSeeds=40 --expandMeasure=300 --inventory=.today-picks-inventory/inventory.json --keep=100 --minRatio=1 --carry=site/spa/public/data/today-picks.json --goldenBoard=site/spa/public/data/preemption-board.json --measurementCache=.today-picks-cache/documents.json --volumeHistory=data/seed-volume-history.json --budgetMinutes=130 --respectDone=${{ (github.event_name == 'schedule' || github.event.inputs.respectDone == 'true') && 'true' || 'false' }} --fresh=${{ github.event.inputs.fresh == 'true' && 'true' || 'false' }} "$@"
           }
           # If live measurement fails, publish only unexpired measured rows.
           generate --cacheOnly=${{ github.event.inputs.cacheOnly == 'true' && 'true' || 'false' }} || generate --cacheOnly=true
