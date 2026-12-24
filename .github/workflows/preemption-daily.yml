@@ -24,7 +24,14 @@ jobs:
         with:
           node-version: 20
           cache: npm
-      - run: npm ci
+      # 이 회차는 브라우저 · 일렉트론을 쓰지 않는다 — 설치 스크립트를 건너뛴다(크롬 내려받기에 10분, 한 번은 16분 넘게 걸렸다).
+      - name: npm ci (행업 방어)
+        run: |
+          for i in 1 2 3; do
+            timeout 300 npm ci --ignore-scripts && exit 0
+            echo "npm ci 실패 또는 5분 초과 — 재시도 $i/3"
+          done
+          exit 1
       - run: node --test scripts/preemption-daily-candidates.test.cjs
       - name: 사이트 보드와 공유 장부 받기
         uses: actions/checkout@v4
