@@ -75,6 +75,8 @@ function toProduct(data) {
     name,
     price,
     reviews: whole(data.totalReviewCount) ?? 0,
+    // The number Naver prints as "구매 1,069". Many malls hide it: 0 means "not shown", never "not sold".
+    sold: whole(data.purchaseCount) ?? 0,
     score: Number(data.averageReviewScore) || null,
     mall: plain(data.mallName),
     image: String(data.images?.[0]?.imageUrl || ''),

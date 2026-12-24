@@ -97,11 +97,14 @@ const dateBefore = (now, days) => new Date(now + 9 * 3_600_000 - days * DAY).toI
 const average = (numbers) => (numbers.length ? numbers.reduce((sum, value) => sum + value, 0) / numbers.length : 0);
 
 /** Last 7 days against the 28 before: 1.3 = searched 30% more than usual. No answer = null. */
-export async function searchTrend(keys, words, now) {
+export async function searchTrend(keys, words, now, { retryAfter = 1500 } = {}) {
   const trend = new Map();
   for (let i = 0; i < words.length; i += 5) {
     const body = JSON.stringify({ startDate: dateBefore(now, 35), endDate: dateBefore(now, 1), timeUnit: 'date', keywordGroups: words.slice(i, i + 5).map((word) => ({ groupName: word, keywords: [word] })) });
-    const answer = await askSearch(keys, '/search-trend/v1/search', '/v1/datalab/search', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
+    const question = () => askSearch(keys, '/search-trend/v1/search', '/v1/datalab/search', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
+    let answer = await question();
+    // The service drops a question now and then; half the list went unanswered on the first day.
+    if (!answer) { await wait(retryAfter); answer = await question(); }
     for (const result of answer?.results ?? []) {
       const byDay = new Map(result.data.map(({ period, ratio }) => [period, ratio]));
       const span = (from, to) => average(Array.from({ length: to - from + 1 }, (_, n) => byDay.get(dateBefore(now, from + n)) ?? 0));

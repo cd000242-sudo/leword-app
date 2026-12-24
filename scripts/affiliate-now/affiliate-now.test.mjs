@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { daysAgo, readPage } from './page.mjs';
-import { arrange, isWorthWriting, judgePage, likeness, pickCandidates, pickProduct, pickToOpen, weigh } from './rules.mjs';
+import { arrange, isWorthWriting, judgePage, likeness, pickCandidates, pickProduct, pickToOpen, pickToWatch, weigh } from './rules.mjs';
 import { daysUntilLunar, seasonOf, seasonsNow } from './season.mjs';
-import { ask, openPage } from './sources.mjs';
+import { ask, openPage, searchTrend } from './sources.mjs';
 
 const at = (day) => Date.parse(`${day}T09:00:00+09:00`);
 const NOW = at('2026-12-24');
 const related = (keyword, volume, more = {}) => ({ keyword, volume, group: '주방용품', competition: '높음', adDepth: 10, adClicks: 100, ...more });
-const proven = (keyword, more = {}) => ({ keyword, word: null, volume: 5000, docs: 5000, price: 30_000, products: 40, seat: 'open', week: 4, small: null, season: null, up: null, category: 'a', ...more });
+const proven = (keyword, more = {}) => ({ keyword, word: null, volume: 5000, docs: 5000, price: 30_000, products: 40, seat: 'open', week: 4, small: null, season: null, up: null, sold: 500, category: 'a', ...more });
 
 test('dates on the page become days, and an unknown date is never "today"', () => {
   assert.equal(daysAgo('어제', NOW), 1);
@@ -25,13 +25,14 @@ test('a page that is not a result page proves nothing', () => {
 test('a page is read: post dates, blog ids, real products and ads apart', () => {
   const post = (blog, when) => `<a href="https://blog.naver.com/${blog}/223" class="x" data-heatmap-target="articleSourceJSX_createdDate">${when}</a>`;
   const state = { initProps: { pagedSlot: [{ slots: [
-    { data: { productName: '[N배송] [1+1] 저압<b>냄비</b> 24cm', discountedSalePrice: 199000, totalReviewCount: 120, mallName: '몰', productUrl: { mobileUrl: 'https://m.smartstore.naver.com/a/products/1?NaPm=x' }, lCatId: '50000008' } },
+    { data: { productName: '[N배송] [1+1] 저압<b>냄비</b> 24cm', discountedSalePrice: 199000, totalReviewCount: 120, purchaseCount: 608, mallName: '몰', productUrl: { mobileUrl: 'https://m.smartstore.naver.com/a/products/1?NaPm=x' }, lCatId: '50000008' } },
     { data: { productName: '광고 냄비', discountedSalePrice: 99000, sourceType: 'AD' } },
   ] }] } };
   const page = readPage(`네이버 검색${post('small', '1일 전')}${post('small', '1일 전')}${post('old', '2024.01.01.')}<script>naver.search.ext.x._INITIAL_STATE = ${JSON.stringify(state)};</script>${' '.repeat(100_001)}`, NOW);
   assert.deepEqual(page.posts.map(({ blog, age }) => [blog, age > 7]), [['small', false], ['old', true]]);
   assert.equal(page.products[0].name, '저압 냄비 24cm');
   assert.equal(page.products[0].url, 'https://m.smartstore.naver.com/a/products/1');
+  assert.equal(page.products[0].sold, 608);
   assert.equal(pickProduct(page.products, '저압냄비').count, 1);
 });
 
@@ -48,6 +49,18 @@ test('the product on the card is what was searched, not its spare part', () => {
   ];
   assert.equal(pickProduct(goods, '부가부드래곤플라이').product.name, '부가부 드래곤플라이 유모차');
   assert.equal(likeness('저압냄비추천', '알텐바흐 저압냄비 11L'), 1);
+});
+
+test('among the products that fit, the one people buy is shown; a badly rated one is not', () => {
+  const goods = [
+    { name: '어그부츠 A', price: 90_000, reviews: 2400, sold: 0 }, { name: '어그부츠 B', price: 95_000, reviews: 300, sold: 1069, score: 4.8 },
+    { name: '어그부츠 C', price: 80_000, reviews: 100, sold: 5000, score: 3.9 }, { name: '어그부츠 광고', price: 90_000, reviews: 9, sold: 90_000, ad: true },
+  ];
+  const { product, sold } = pickProduct(goods, '어그부츠');
+  assert.equal(product.name, '어그부츠 B');
+  assert.equal(sold, 6069, 'an ad is not counted');
+  const few = { name: '어그부츠 D', price: 90_000, reviews: 3, sold: 15 };
+  assert.equal(pickProduct([goods[0], few], '어그부츠').product.name, '어그부츠 A', 'fifteen purchases do not beat 2,400 reviews');
 });
 
 test('the season changes what is looked for, and a season that is over is dropped', () => {
@@ -74,7 +87,17 @@ test('only searches one can buy from are looked at', () => {
 
 test('pages are opened for the emptiest searches first, a few buying words too, never a crowded one', () => {
   const rows = [{ keyword: 'a', volume: 1000, docs: 90_000, buying: true }, { keyword: 'b', volume: 1000, docs: 500 }, { keyword: 'c', volume: 1000, docs: 3000 }, { keyword: 'd', volume: 1000, docs: 50_000 }];
-  assert.deepEqual(pickToOpen(rows, 10).map(({ keyword }) => keyword), ['b', 'a', 'c']);
+  assert.deepEqual(pickToOpen(rows, 10).map(({ keyword }) => keyword), ['b', 'c', 'a']);
+});
+
+test('what rises this week is opened before what is only empty, and what falls away is not opened', () => {
+  const rows = [
+    { keyword: '비어 있음', volume: 1000, docs: 900, up: 1 }, { keyword: '뜨는 중', volume: 1000, docs: 2000, up: 2 },
+    { keyword: '지나감', volume: 1000, docs: 100, up: 0.4 }, { keyword: '붐빔', volume: 1000, docs: 40_000, up: 3 },
+  ];
+  assert.deepEqual(pickToWatch(rows, 10).map(({ keyword }) => keyword), ['지나감', '비어 있음', '뜨는 중']);
+  assert.equal(pickToWatch([...rows, { keyword: '가습기 추천', volume: 9000, docs: 400_000, buying: true }], 10)[0].keyword, '가습기 추천', 'a buying word is watched even when crowded');
+  assert.deepEqual(pickToOpen(pickToWatch(rows, 10), 10).map(({ keyword }) => keyword), ['뜨는 중', '비어 있음']);
 });
 
 test('posts of this week prove the seat; a small blog among them proves it best', () => {
@@ -92,14 +115,27 @@ test('a shut page, a page without products and a cheap product are not shown', (
   assert.equal(isWorthWriting(proven('a', { seat: 'shut' })), false);
   assert.equal(isWorthWriting(proven('a', { products: 2 })), false);
   assert.equal(isWorthWriting(proven('a', { price: 3000 })), false);
+  assert.equal(isWorthWriting(proven('a', { up: 0.5 })), false, 'the buyers have left');
+  assert.equal(isWorthWriting(proven('a', { sold: 0 })), false, 'nobody is seen buying it');
+  assert.equal(isWorthWriting(proven('a', { sold: 0, product: { reviews: 300 } })), true, 'a mall that hides purchases, with many reviews');
 });
 
 test('proof comes before volume, a falling search goes down, and one product word cannot fill the list', () => {
   const small = { age: 1, visitors: 90 };
   assert.ok(weigh(proven('작은 블로그 증거', { small })) > weigh(proven('검색만 많음', { volume: 20_000 })));
   assert.ok(weigh(proven('오르는 중', { up: 1.6 })) > weigh(proven('내려가는 중', { up: 0.5 })));
+  assert.ok(weigh(proven('잘 팔림', { sold: 5000 })) > weigh(proven('덜 팔림', { sold: 20 })));
   const heaters = ['a', 'b', 'c', 'd'].map((name) => proven(`가습기${name}`, { word: '가습기' }));
   assert.equal(arrange([...heaters, proven('도마')]).length, 3);
+});
+
+test('a trend question that was dropped is asked once more', async (t) => {
+  let asked = 0;
+  const data = Array.from({ length: 35 }, (_, i) => ({ period: new Date(NOW - (35 - i) * 86_400_000).toISOString().slice(0, 10), ratio: i >= 28 ? 80 : 40 }));
+  t.mock.method(globalThis, 'fetch', async () => { asked += 1; return { status: asked === 1 ? 400 : 200, ok: asked > 1, json: async () => (asked === 1 ? {} : { results: [{ title: '어그부츠', data }] }), text: async () => '' }; });
+  const trend = await searchTrend({ hubId: 'a', hubKey: 'b', hubBase: 'https://hub.invalid' }, ['어그부츠'], NOW, { retryAfter: 0 });
+  assert.equal(trend.get('어그부츠'), 2);
+  assert.equal(asked, 2);
 });
 
 test('a line cut in the middle of the answer costs one search, not the whole morning', async (t) => {

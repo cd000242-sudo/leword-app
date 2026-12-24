@@ -1,10 +1,10 @@
 /**
  * Every morning: which commission searches are worth a post TODAY.
- *   node scripts/affiliate-now/run.mjs --out=site/spa/public/data/affiliate-now.json [--open=170] [--per-group=130]
+ *   node scripts/affiliate-now/run.mjs --out=site/spa/public/data/affiliate-now.json [--open=170] [--per-group=130] [--watch=500]
  * Nothing is published when Naver refuses the pages or too few searches could be proven: yesterday's file stays as it is.
  */
 import fs from 'node:fs';
-import { arrange, flat, isWorthWriting, judgePage, pickCandidates, pickProduct, pickToCount, pickToOpen, WEEK } from './rules.mjs';
+import { arrange, flat, isWorthWriting, judgePage, pickCandidates, pickProduct, pickToCount, pickToOpen, pickToWatch, RISING, WEEK } from './rules.mjs';
 import { seasonsNow } from './season.mjs';
 import { countPosts, dailyVisitors, openPage, readKeys, relatedSearches, searchTrend, wait } from './sources.mjs';
 
@@ -28,20 +28,20 @@ async function openAll(rows, now) {
     refused = 0;
     const blogs = [...new Set(page.posts.filter((post) => post.blog && post.age !== null && post.age <= WEEK).map((post) => post.blog))].slice(0, 8);
     const visitors = new Map(await Promise.all(blogs.map(async (blog) => [blog, await dailyVisitors(blog)])));
-    const { count, price, product, category } = pickProduct(page.products, row.keyword);
-    opened.push({ ...row, ...judgePage(page, visitors), products: count, price: price ?? 0, product, category });
+    const { count, price, product, sold, category } = pickProduct(page.products, row.keyword);
+    opened.push({ ...row, ...judgePage(page, visitors), products: count, price: price ?? 0, product, sold, category });
     await wait(700 + Math.random() * 500);
   }
   return { opened, stopped: refused >= REFUSALS };
 }
 
 /** Only what the page needs. No blog address and no title of anyone's post leaves this function. */
-function toPublic({ keyword, volume, docs, category, season, seat, seats, week, small, price, product, up }) {
+function toPublic({ keyword, volume, docs, category, season, seat, seats, week, small, price, product, sold, up }) {
   return {
-    keyword, volume, docs, category, season, seat, week, up, price,
+    keyword, volume, docs, category, season, seat, week, up, price, sold,
     small: small ? { age: small.age, visitors: small.visitors } : null,
     seats: seats.slice(0, 12).map(({ kind, age }) => ({ kind, age })),
-    product: product ? { name: product.name, price: product.price, reviews: product.reviews, image: product.image, url: product.url } : null,
+    product: product ? { name: product.name, price: product.price, reviews: product.reviews, sold: product.sold, image: product.image, url: product.url } : null,
   };
 }
 
@@ -62,13 +62,16 @@ async function main() {
   const counted = await countPosts(keys, pickToCount(candidates, Number(option('per-group', 130))));
   say(`searches ${related.rows.length} (calls ${related.calls}, failed ${related.failed}) -> buyable ${candidates.length} -> counted ${counted.length}`);
 
-  const { opened, stopped } = await openAll(pickToOpen(counted, Number(option('open', 170))), now);
+  const watch = pickToWatch(counted, Number(option('watch', 500)));
+  const trend = await searchTrend(keys, watch.map((row) => row.keyword), now);
+  const watched = watch.map((row) => ({ ...row, up: trend.get(row.keyword) ?? null }));
+  say(`trend asked ${watched.length} -> answered ${watched.filter((row) => row.up !== null).length}, rising ${watched.filter((row) => row.up >= RISING).length}`);
+
+  const { opened, stopped } = await openAll(pickToOpen(watched, Number(option('open', 170))), now);
   // For tuning the rules on a PC without asking Naver again.
   if (option('keep', '')) fs.writeFileSync(option('keep', ''), JSON.stringify(opened));
-  const good = opened.filter(isWorthWriting);
-  const trend = await searchTrend(keys, good.map((row) => row.keyword), now);
-  const rows = arrange(good.map((row) => ({ ...row, up: trend.get(row.keyword) ?? null }))).map(toPublic);
-  say(`opened ${opened.length}${stopped ? ' (stopped: refused)' : ''} -> open ${opened.filter((row) => row.seat === 'open').length} / narrow ${opened.filter((row) => row.seat === 'narrow').length} / shut ${opened.filter((row) => row.seat === 'shut').length} -> shown ${rows.length}`);
+  const rows = arrange(opened.filter(isWorthWriting)).map(toPublic);
+  say(`opened ${opened.length}${stopped ? ' (stopped: refused)' : ''} -> open ${opened.filter((row) => row.seat === 'open').length} / narrow ${opened.filter((row) => row.seat === 'narrow').length} / shut ${opened.filter((row) => row.seat === 'shut').length} -> shown ${rows.length} (rising ${rows.filter((row) => row.up >= RISING).length}, in season ${rows.filter((row) => row.season).length}, purchases shown ${rows.filter((row) => row.sold > 0).length})`);
   if (rows.length < ENOUGH) throw new Error(`only ${rows.length} proven searches: the file is left as it was`);
 
   const file = { schemaVersion: 1, builtAt: new Date(now).toISOString(), seasons: seasons.map(({ id }) => id), looked: { searches: related.rows.length, counted: counted.length, opened: opened.length }, rows };

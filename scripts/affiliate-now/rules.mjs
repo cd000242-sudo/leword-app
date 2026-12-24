@@ -4,7 +4,7 @@ import { seasonOf } from './season.mjs';
 export const flat = (text) => String(text ?? '').replace(/\s+/g, '').toLowerCase();
 const BUYING = /추천|비교|순위|가격|후기|리뷰|가성비|내돈내산|장단점|사이즈|선물/;
 /** Searches a commission link cannot serve: places, repairs, jobs, recipes, second hand, medicines, alcohol, stores by name. */
-const NOT_FOR_SALE = /중고|렌탈|대여|수리|A\/?S센터|서비스센터|고객센터|매장|아울렛|백화점|채용|알바|부업|멜라토닌|무료|다운로드|만들기$|레시피|효능|부작용|뜻$|로고|도면|시공|업체|창업|도매|공장|주식|주가|담배|액상|맥주|소주|위스키|콘돔|성인용|처방|병원|약국|모텔|호텔|펜션|맛집|근처|축제|시세|쿠팡|다이소|올리브영|이케아|코스트코|이마트|당근마켓|번개장터|공식몰|홈페이지|나무위키|단속|의무/i;
+const NOT_FOR_SALE = /중고|렌탈|대여|수리|A\/?S센터|서비스센터|고객센터|매장|아울렛|백화점|채용|알바|부업|멜라토닌|무료|다운로드|만들기$|레시피|효능|부작용|뜻$|로고|도면|시공|업체|창업|도매|공장|주식|주가|담배|액상|맥주|소주|위스키|콘돔|성인용|처방|병원|약국|모텔|호텔|펜션|맛집|근처|축제|시세|싯가|쿠팡|다이소|올리브영|이케아|코스트코|이마트|당근마켓|번개장터|공식몰|홈페이지|나무위키|단속|의무/i;
 export const isBuying = (keyword) => BUYING.test(keyword);
 
 /** Related searches -> candidates: enough searches, something one can buy, and not a season that is over. */
@@ -33,14 +33,36 @@ export function pickToCount(candidates, perGroup) {
 }
 
 const ratio = (row) => row.docs / row.volume;
+const CROWDED = 15;
+export const RISING = 1.2;
+const FALLING = 0.7;
 
-/** Which searches get their first page opened: fewer documents than searches first, then the closest, then buying words. */
-export function pickToOpen(counted, limit) {
+const wantsToBuy = (row) => row.buying && row.volume >= 700;
+
+/** The searches whose trend is asked before any page is opened: buying words (a fifth, however crowded) and the least crowded. */
+export function pickToWatch(counted, limit) {
   const rows = counted.filter((row) => row.docs > 0).sort((a, b) => ratio(a) - ratio(b));
-  const golden = rows.filter((row) => ratio(row) < 1);
-  const buying = rows.filter((row) => ratio(row) >= 1 && row.buying && row.volume >= 700).slice(0, Math.floor(limit * 0.15));
-  const near = rows.filter((row) => ratio(row) >= 1 && ratio(row) < 6 && !buying.includes(row));
-  return [...golden.slice(0, limit - buying.length), ...buying, ...near].slice(0, limit);
+  const buying = rows.filter(wantsToBuy).slice(0, Math.floor(limit / 5));
+  const near = rows.filter((row) => ratio(row) < CROWDED && !buying.includes(row)).slice(0, limit - buying.length);
+  return [...buying, ...near];
+}
+
+/** Few documents and a rising search weigh together: twice the usual searches make up for four times the documents. */
+const nearness = (row) => Math.log2(ratio(row)) - 2 * Math.log2(Math.max(row.up ?? 1, 0.1));
+
+/**
+ * Which searches get their first page opened. A third is kept for what rises this week and a part for buying words;
+ * a search that is falling away is not opened at all: the post would arrive after the buyers left.
+ */
+export function pickToOpen(watched, limit) {
+  const rows = watched.filter((row) => row.docs > 0 && (row.up ?? 1) >= FALLING).sort((a, b) => nearness(a) - nearness(b));
+  const picked = new Set(rows.filter((row) => (row.up ?? 1) >= RISING).slice(0, Math.floor(limit / 3)));
+  for (const row of rows.filter((one) => wantsToBuy(one) && !picked.has(one)).slice(0, Math.floor(limit * 0.15))) picked.add(row);
+  for (const row of rows) {
+    if (picked.size >= limit) break;
+    if (ratio(row) < 6) picked.add(row);
+  }
+  return rows.filter((row) => picked.has(row));
 }
 
 const middle = (numbers) => (numbers.length ? [...numbers].sort((a, b) => a - b)[Math.floor(numbers.length / 2)] : null);
@@ -59,7 +81,12 @@ export function likeness(keyword, name) {
   return pairs.filter((pair) => text.includes(pair)).length / pairs.length;
 }
 
-/** The product shown on the card: what was searched, not an ad, not a spare part, around the usual price, the most reviewed. */
+/**
+ * The product shown on the card: what was searched, not an ad, not a spare part, around the usual price - and the one
+ * people buy. Purchases count three times a review, because a mall that hides its purchases still shows its reviews.
+ * `sold` = purchases of all such products together.
+ */
+const demand = (product) => (product.sold ?? 0) * 3 + product.reviews;
 export function pickProduct(products, keyword) {
   const real = products.filter((product) => !product.ad && !product.adult);
   const whole = real.filter((product) => PART.test(keyword) || !PART.test(product.name));
@@ -67,8 +94,10 @@ export function pickProduct(products, keyword) {
   const pool = same.length >= 5 ? same : whole;
   const price = middle(pool.map((product) => product.price));
   const usual = (same.length ? same : whole).filter((product) => product.price >= price * 0.4 && product.price <= price * 2.5);
-  const product = [...usual].sort((a, b) => b.reviews - a.reviews)[0] ?? null;
-  return { count: real.length, price, product, category: commonest(real.map(({ category }) => category)) };
+  const liked = usual.filter((product) => !product.score || product.score >= 4.3);
+  const product = [...(liked.length ? liked : usual)].sort((a, b) => demand(b) - demand(a))[0] ?? null;
+  const sold = (same.length ? same : whole).reduce((sum, one) => sum + (one.sold ?? 0), 0);
+  return { count: real.length, price, product, sold, category: commonest(real.map(({ category }) => category)) };
 }
 
 function commonest(values) {
@@ -91,16 +120,20 @@ export function judgePage(page, visitors = new Map()) {
 }
 
 const MIN_PRICE = 8_000;
-/** Only what can be sold and can be entered. */
-export const isWorthWriting = (row) => row.seat !== 'shut' && row.products >= 5 && row.price >= MIN_PRICE;
+const ENOUGH_REVIEWS = 100;
+/** Proof that people pay for it: purchases shown by Naver, or many reviews where the mall hides them. */
+export const sells = (row) => (row.sold ?? 0) >= 10 || (row.product?.reviews ?? 0) >= ENOUGH_REVIEWS;
+/** Only what is bought, can be entered, and is not on its way out. */
+export const isWorthWriting = (row) => row.seat !== 'shut' && row.products >= 5 && row.price >= MIN_PRICE && sells(row) && (row.up ?? 1) >= FALLING;
 
-/** Bigger = write first. Proof comes first, then searches, price and few documents; a falling search goes down. */
+/** Bigger = write first: a proven seat, then what is bought and what rises this week, then searches, price and few documents. */
 export function weigh(row) {
   const proof = (row.seat === 'open' ? 4 : 0) + (row.small ? 4 : 0) + Math.min(row.week, 6) * 0.25;
   const money = Math.log2(row.volume / 500) * 0.6 + Math.log2(row.price / MIN_PRICE) * 0.6;
   const room = Math.max(-2, Math.min(2, Math.log2(row.volume / row.docs)));
-  const timing = (row.season ? 1.2 : 0) + (row.up === null ? 0 : Math.max(-2, Math.min(2, Math.log2(Math.max(row.up, 0.1)) * 2)));
-  return proof + money + room + timing;
+  const sales = Math.min(3, Math.log2(1 + (row.sold ?? 0) / 100) * 0.6);
+  const timing = (row.season ? 1.2 : 0) + Math.max(-3, Math.min(3, Math.log2(Math.max(row.up ?? 1, 0.1)) * 3));
+  return proof + money + room + sales + timing;
 }
 
 /** Final order: heaviest first, at most two per product word and `perCategory` per category, so the list is not all humidifiers. */
