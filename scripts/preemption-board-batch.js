@@ -32,16 +32,25 @@ const fs = require('fs');
 const path = require('path');
 const { brightDataFetch } = require('../src/utils/brightdata-client');
 const { localSerpFetch, closeLocalSerpFetch, localSerpStats } = require('../src/utils/local-serp-fetch');
+const { createDirectSerpReader } = require('../src/utils/direct-serp-fetch');
 
 /*
  * --fetcher=local (2026-09-09): 브라이트데이터 대신 이 PC 의 크로미엄으로 검색 결과를 받는다.
  * 회차 34207432274 의 BD 단계가 4시간 넘게 걸려 잡 상한에 걸렸고, 사장님 "오늘 밤 보드는 무조건".
  * 반환 모양이 같아 verify() 의 판정 코드는 한 줄도 안 바뀐다. BD 장부·쿼터는 안 건드린다(호출 0).
+ *
+ * --fetcher=direct (2026-12-24): 검색 화면을 바로 연다. 유료 계정이 닫혀(401) 11/30 부터 보드가 멈췄고,
+ * 사장님 "황금키워드도 직접 여는 방식으로 바꿔주세요". 받는 원문이 같아 판정은 그대로다.
  */
 const FETCHER = (process.argv.find((a) => a.startsWith('--fetcher=')) || '').slice('--fetcher='.length) || 'brightdata';
-const fetchSerp = FETCHER === 'local'
-  ? (url) => localSerpFetch(url)
-  : (url) => brightDataFetch(url, FEATURE, { zone: ZONE });
+const directReader = createDirectSerpReader();
+const FETCHERS = {
+  brightdata: (url) => brightDataFetch(url, FEATURE, { zone: ZONE }),
+  local: (url) => localSerpFetch(url),
+  direct: (url) => directReader.fetch(url),
+};
+if (!FETCHERS[FETCHER]) { console.error(`모르는 --fetcher: ${FETCHER}`); process.exit(2); }
+const fetchSerp = FETCHERS[FETCHER];
 const { analyzeSerp } = require('../src/utils/serp-winnability');
 const { readSerpStructure } = require('../src/utils/naver-serp-structure');
 const { readSerpMeaning } = require('../src/utils/serp-meaning');
@@ -292,7 +301,7 @@ async function verify(keyword, withStructure, gate = async () => {}) {
 
   await gate();
   const whole = await fetchSerp(allTabUrl(keyword));
-  if (whole.quotaBlocked) return { serp, quotaBlocked: true, rateLimited: false };
+  if (whole.quotaBlocked) return { serp, quotaBlocked: true, rateLimited: false, error: whole.error };
   // 두 번째 호출이 속도 제한을 맞아도 첫 화면은 건졌다 — 회차는 계속 가되
   // 남은 호출은 느리게 돈다.
   if (whole.rateLimited) return { serp, quotaBlocked: false, rateLimited: true };
@@ -421,7 +430,7 @@ async function main() {
     console.log('\ndryRun — Bright Data 를 호출하지 않고 종료합니다. 크레딧 소모 0.');
     process.exit(0);
   }
-  if (!(process.env.BRIGHTDATA_TOKEN || '').trim()) {
+  if (FETCHER !== 'direct' && !(process.env.BRIGHTDATA_TOKEN || '').trim()) {
     console.error('BRIGHTDATA_TOKEN 환경변수가 필요합니다.');
     process.exit(2);
   }
@@ -532,7 +541,7 @@ async function main() {
       await bdGate();
       const { serp, quotaBlocked, rateLimited, error } = await withDeadline(verify(candidate.keyword, withStructure, bdGate));
       if (quotaBlocked) {
-        if (!blocked) console.log(`  쿼터 한도 도달 — 중단 (${stats.verified}건 처리됨)`);
+        if (!blocked) console.log(`  더 받을 수 없어 중단 — ${error || '쿼터 한도 도달'} (${stats.verified}건 처리됨)`);
         blocked = true;
         return null;
       }
@@ -801,6 +810,10 @@ async function main() {
     const st = localSerpStats();
     console.log(`로컬 페치 — 페이지 ${st.calls}장 · 차단 ${st.blocked}회 (브라이트데이터 0콜)`);
     await closeLocalSerpFetch();
+  }
+  if (FETCHER === 'direct') {
+    const st = directReader.stats();
+    console.log(`직접 열기 — 페이지 ${st.pages}장 · 거절 ${st.refusals}회 (유료 호출 0)`);
   }
   /*
    * 주제 커버리지는 **진짜 주제만** 센다.

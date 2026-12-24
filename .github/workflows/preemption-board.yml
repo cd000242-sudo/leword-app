@@ -228,7 +228,6 @@ jobs:
             NAVER_SEARCH_AD_CUSTOMER_ID=${{ secrets.NAVER_SEARCH_AD_CUSTOMER_ID != '' }}
             NAVER_CLIENT_ID=${{ secrets.NAVER_CLIENT_ID != '' }}
             NAVER_CLIENT_SECRET=${{ secrets.NAVER_CLIENT_SECRET != '' }}
-            BRIGHTDATA_TOKEN=${{ secrets.BRIGHTDATA_TOKEN != '' }}
             SITE_REPO_SSH_KEY=${{ secrets.SITE_REPO_SSH_KEY != '' }}
         run: |
           missing=0
@@ -451,10 +450,10 @@ jobs:
           ssh-key: ${{ secrets.SITE_REPO_SSH_KEY }}
           path: quota-peers
 
-      - name: 자리 판정 (Bright Data)
+      # 2026-12-24: 유료 계정이 닫혀(401) 검색 화면을 직접 연다 — 아래 --fetcher=direct, 유료 호출 0.
+      # 장부·상한 값은 남겨 둔다: 이웃 레인이 이 장부를 읽고, 되돌릴 때 상한이 그대로 살아 있어야 한다.
+      - name: 자리 판정 (직접 열기)
         env:
-          BRIGHTDATA_TOKEN: ${{ secrets.BRIGHTDATA_TOKEN }}
-          BRIGHTDATA_ZONE: ${{ secrets.BRIGHTDATA_ZONE }}
           # 쿼터 장부를 레포 파일로 고정한다.
           #
           # 기본 경로가 os.tmpdir() 이라 CI 는 회차마다 장부를 잃었다. 그래서 월
@@ -533,7 +532,8 @@ jobs:
             --targetPerTopic=${{ github.event.inputs.targetPerTopic || '30' }} \
             --signals=signals.json \
             --maxPerRun=1200 \
-            --withStructure
+            --withStructure \
+            --fetcher=direct
 
       # 에이전트 보강 — 회차마다 두뇌가 개입한다(사장님 지시: "하나하나 에이전트가").
       #

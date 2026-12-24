@@ -75,6 +75,8 @@ test('daily workflow serializes with full publication and shares existing paid c
     assert.equal(workflow.match(pattern)?.[1],full.match(pattern)?.[1]);
   }
   assert.match(workflow,/--maxPerRun=100/);
+  assert.match(workflow,/--fetcher=direct/);
+  assert.doesNotMatch(workflow,/secrets\.BRIGHTDATA_TOKEN/);
   assert.match(workflow,/if: always\(\)[\s\S]*data\/brightdata-quota-state.json/);
   const script = fs.readFileSync(require('node:path').join(__dirname,'preemption-daily-candidates.js'),'utf8');
   assert.match(script,/getNaverSearchAdKeywordVolume\(searchAd, \[keyword\], \{ forceFresh: true \}\)/);

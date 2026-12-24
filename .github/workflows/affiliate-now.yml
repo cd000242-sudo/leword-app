@@ -22,7 +22,7 @@ concurrency:
 jobs:
   now:
     env:
-      LEWORD_SEARCHAD_SOFT_CEILING: '120'
+      LEWORD_SEARCHAD_SOFT_CEILING: '80'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

@@ -46,10 +46,9 @@ jobs:
           NAVER_APIHUB_KEY: ${{ secrets.NAVER_APIHUB_KEY }}
           NAVER_APIHUB_KEY_POOL: ${{ secrets.NAVER_APIHUB_KEY_POOL }}
         run: node scripts/preemption-daily-candidates.js --out=daily-candidates.json
-      - name: 검색결과 재검증 (최대 100콜, 기존 월예산 안에서)
+      # 2026-12-24: 유료 계정이 닫혀 검색 화면을 직접 연다(--fetcher=direct, 유료 호출 0).
+      - name: 검색결과 재검증 (최대 100장, 직접 열기)
         env:
-          BRIGHTDATA_TOKEN: ${{ secrets.BRIGHTDATA_TOKEN }}
-          BRIGHTDATA_ZONE: ${{ secrets.BRIGHTDATA_ZONE }}
           LEWORD_BRIGHTDATA_QUOTA_STATE_FILE: ${{ github.workspace }}/data/brightdata-quota-state.json
           LEWORD_BRIGHTDATA_QUOTA_PEER_FILES: ${{ github.workspace }}/site/data/brightdata-quota-briefs.json,${{ github.workspace }}/site/data/brightdata-quota-issue.json,${{ github.workspace }}/site/data/brightdata-quota-homefeed.json
           LEWORD_BRIGHTDATA_FREE_CEILING: '5000'
@@ -60,7 +59,7 @@ jobs:
           NAVER_APIHUB_KEY_ID: ${{ secrets.NAVER_APIHUB_KEY_ID }}
           NAVER_APIHUB_KEY: ${{ secrets.NAVER_APIHUB_KEY }}
           NAVER_APIHUB_KEY_POOL: ${{ secrets.NAVER_APIHUB_KEY_POOL }}
-        run: node scripts/preemption-board-batch.js --in=daily-candidates.json --out=daily-board.json --targetPerTopic=50 --maxPerRun=100 --signals=daily-signals.json --withStructure
+        run: node scripts/preemption-board-batch.js --in=daily-candidates.json --out=daily-board.json --targetPerTopic=50 --maxPerRun=100 --signals=daily-signals.json --withStructure --fetcher=direct
       - name: 검증 통과분만 발행 (0건이면 이전 보드 유지)
         env:
           NAVER_CLIENT_ID: ${{ secrets.NAVER_CLIENT_ID }}

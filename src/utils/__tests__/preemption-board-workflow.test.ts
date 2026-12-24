@@ -94,11 +94,13 @@ describe('선점 보드 워크플로 — 자격증명 이름', () => {
         expect(/SITE_REPO_TOKEN/.test(workflow)).toBe(false);
     });
 
-    it('BD 자리 판정 스텝에도 문서수 조회용 오픈 API 키가 있다', () => {
+    it('자리 판정 스텝에도 문서수 조회용 오픈 API 키가 있고, 화면은 직접 연다(2026-12-24)', () => {
         // 블로그 문서수를 못 재면 비율 게이트가 통째로 건너뛰어진다.
-        const bdStep = workflow.slice(workflow.indexOf('자리 판정'));
-        expect(/NAVER_CLIENT_ID/.test(bdStep)).toBe(true);
-        expect(/BRIGHTDATA_TOKEN/.test(bdStep)).toBe(true);
+        const seatStep = workflow.slice(workflow.indexOf('- name: 자리 판정'));
+        expect(/NAVER_CLIENT_ID/.test(seatStep)).toBe(true);
+        expect(/--fetcher=direct/.test(seatStep)).toBe(true);
+        // 닫힌 유료 계정의 열쇠를 요구하면 회차가 시작도 못 한다.
+        expect(/secrets\.BRIGHTDATA_TOKEN/.test(workflow)).toBe(false);
     });
 });
 

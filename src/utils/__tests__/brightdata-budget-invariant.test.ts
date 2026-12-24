@@ -115,10 +115,11 @@ describe('합계로 보려면 이웃 장부를 실제로 읽어야 한다', () =
     }
   });
 
-  it('선점 보드는 BD 단계 앞에서 이웃 장부를 받아 둔다 — 발행용 체크아웃은 잡 맨 뒤에 있다', () => {
+  it('선점 보드는 자리 판정 앞에서 이웃 장부를 받아 둔다 — 발행용 체크아웃은 잡 맨 뒤에 있다', () => {
     const wf = read('preemption-board');
     const checkout = wf.indexOf('이웃 장부 읽기용 체크아웃');
-    const bd = wf.indexOf('자리 판정 (Bright Data)');
+    const bd = wf.indexOf('- name: 자리 판정');
+    expect(bd, '자리 판정 스텝이 없다').toBeGreaterThan(-1);
     expect(checkout, '이웃 장부 체크아웃 스텝이 없다').toBeGreaterThan(-1);
     expect(checkout, '체크아웃이 BD 단계보다 뒤에 있다 — 그러면 이웃을 0 으로 읽는다').toBeLessThan(bd);
     // 그 체크아웃이 받아 둔 경로를 실제로 이웃으로 가리키는지
