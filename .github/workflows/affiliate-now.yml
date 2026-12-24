@@ -1,0 +1,80 @@
+name: 오늘 쓸 제휴 글감 (매일 아침)
+
+# 2026-12-24 사장님 "지금 작성하면 효과가 조금이라도 나거나 확실하게 나거나 이런 걸 알아서 가져와야 되는데 그게 너무 약해".
+# 상품 낱말 → 검색광고 연관 검색어(약 4만 개) → 블로그 글 수 → 네이버 첫 화면을 직접 열어 이번 주에 쓴 글이 올라가 있는지 확인.
+# 로그인 · 유료 창구를 쓰지 않는다. 첫 화면을 세 번 연속 거절당하면 멈추고, 확인된 것이 20개 미만이면 어제 파일을 그대로 둔다.
+# 검색광고: 낱말 5개에 1요청 — 하루 약 40회.
+
+on:
+  schedule:
+    - cron: '23 21 * * *'
+    # GitHub 가 첫 틱을 건너뛴 날을 위한 두 번째 틱. 오늘 것이 이미 있으면 바로 끝난다.
+    - cron: '53 23 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: affiliate-now
+  cancel-in-progress: false
+
+jobs:
+  now:
+    env:
+      LEWORD_SEARCHAD_SOFT_CEILING: '120'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/affiliate-now
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Test the rules
+        run: node --test scripts/affiliate-now/affiliate-now.test.mjs
+      - name: Checkout website
+        uses: actions/checkout@v4
+        with:
+          repository: cd000242-sudo/naver
+          ssh-key: ${{ secrets.SITE_REPO_SSH_KEY }}
+          path: site
+          sparse-checkout: spa/public/data
+      - name: 오늘 것이 이미 있는지
+        id: today
+        if: github.event_name == 'schedule'
+        run: |
+          built=$(node -p "try{new Date(Date.parse(JSON.parse(require('fs').readFileSync('site/spa/public/data/affiliate-now.json','utf8')).builtAt)+324e5).toISOString().slice(0,10)}catch{''}")
+          today=$(TZ=Asia/Seoul date +%F)
+          if [ "$built" = "$today" ]; then echo 'done=yes' >> "$GITHUB_OUTPUT"; fi
+      - name: 첫 화면을 열어 오늘 글감 고르기
+        if: steps.today.outputs.done != 'yes'
+        env:
+          NAVER_SEARCH_AD_ACCESS_LICENSE: ${{ secrets.NAVER_SEARCH_AD_ACCESS_LICENSE }}
+          NAVER_SEARCH_AD_SECRET_KEY: ${{ secrets.NAVER_SEARCH_AD_SECRET_KEY }}
+          NAVER_SEARCH_AD_CUSTOMER_ID: ${{ secrets.NAVER_SEARCH_AD_CUSTOMER_ID }}
+          NAVER_CLIENT_ID: ${{ secrets.NAVER_CLIENT_ID }}
+          NAVER_CLIENT_SECRET: ${{ secrets.NAVER_CLIENT_SECRET }}
+          NAVER_APIHUB_KEY_ID: ${{ secrets.NAVER_APIHUB_KEY_ID }}
+          NAVER_APIHUB_KEY: ${{ secrets.NAVER_APIHUB_KEY }}
+        run: node scripts/affiliate-now/run.mjs --out=site/spa/public/data/affiliate-now.json
+      - name: Publish only this file
+        if: steps.today.outputs.done != 'yes'
+        working-directory: site
+        run: |
+          git config user.name 'leword-bot'
+          git config user.email 'bot@leaderspro.kr'
+          git add spa/public/data/affiliate-now.json
+          if git diff --cached --quiet; then echo 'No changes.'; exit 0; fi
+          git commit -m "chore(affiliate): refresh what to write today"
+          for attempt in 1 2 3; do
+            git pull --rebase origin main && git push origin HEAD:main && exit 0
+            if [ -d .git/rebase-merge ] || [ -d .git/rebase-apply ]; then
+              echo '::error::Concurrent change requires review.'
+              exit 1
+            fi
+            sleep 10
+          done
+          echo '::error::Publication failed.'
+          exit 1
