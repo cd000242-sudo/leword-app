@@ -56,6 +56,11 @@ concurrency:
   group: preemption-board
   cancel-in-progress: false
 
+# 이 회차는 브라우저를 쓰지 않는다. 크롬 내려받기가 설치를 10분씩 붙잡았고(2026-12-25 실측),
+# 씨앗 잡은 그 탓에 30분 제한에 걸려 갱신이 중간에 끊겼다.
+env:
+  PUPPETEER_SKIP_DOWNLOAD: 'true'
+
 # ─────────────────────────────────────────────────────────────────────────────
 # 【극한 공급 개편 2026-09-07】사장님 지시: "최대한 극한으로 끌어올려.
 # 예산 정했으면 전부 써. 발굴 게이트도 최대한 풀고… 더 가능한 작업은 전부 동원해.
@@ -547,6 +552,17 @@ jobs:
       # Claude 인증 유무로 다른 제공자까지 건너뛰지 않는다.
       - name: 구독 CLI 폴백 준비
         uses: ./.github/actions/setup-subscription-agents
+
+      # 낱말 사전이 주제를 못 정한 말(주제 선택 안 함)은 발행기가 전부 뺀다. 2026-12-25 회차는 첫 화면
+      # 확인까지 통과한 192개 중 72개가 그렇게 빠졌다. 검색결과 제목을 읽고 32개 주제 중 하나로 정한다.
+      # 못 정한 말은 그대로 두고, 이 단계가 죽어도 회차는 산다.
+      - name: 주제 정하기 (구독 CLI 폴백)
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 20
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: node scripts/assign-board-topics.js --in=board.json --out=board.json
 
       - name: 에이전트 보강 (구독 CLI 폴백)
         if: always()

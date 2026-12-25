@@ -19,7 +19,10 @@ jobs:
     env:
       LEWORD_SEARCHAD_SOFT_CEILING: '50'
     steps:
+      # 전체 회차 뒤에 줄을 서면 예약된 순간의 옛 장부를 받아 저장할 때 겹친다(2026-12-25). 시작할 때의 main 을 받는다.
       - uses: actions/checkout@v4
+        with:
+          ref: main
       - uses: actions/setup-node@v4
         with:
           node-version: 20
