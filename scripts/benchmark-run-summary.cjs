@@ -9,7 +9,7 @@
  *
  * 다른 엔진으로 넘어가지 않는다 — 사장님 원칙(자동 폴백 금지). 한도면 멈추고 알린다.
  *
- * 사용: node scripts/benchmark-run-summary.cjs <summary.json>   (요약 파일이 없으면 아무 말 없이 통과)
+ * 사용: node scripts/benchmark-run-summary.cjs <summary.json> [이름]   (요약 파일이 없으면 아무 말 없이 통과)
  */
 'use strict';
 
@@ -36,14 +36,14 @@ function guideRunSummary({ asked, made, missed, failed, rateLimited, skipped } =
 }
 
 /** 요약 → { level: 'ok' | 'warning' | 'error', message }. 요약이 없으면(AI 단계를 건너뜀) 말하지 않는다. */
-function summaryVerdict(summary) {
+function summaryVerdict(summary, label = '작성 안내') {
   if (!summary || typeof summary !== 'object') return { level: 'ok', message: '' };
   const { asked, made, failed, rateLimited, skipped, stalled } = guideRunSummary(summary);
-  if (stalled && rateLimited) return { level: 'error', message: `작성 안내 0건(요청 ${asked}장) — 구독 한도 소진(rate_limited)입니다. 한도가 풀린 뒤 다음 회차에 위쪽 카드부터 다시 채웁니다.` };
-  if (stalled) return { level: 'error', message: `작성 안내 0건(요청 ${asked}장, 실패 배치 ${failed}개) — 구독 CLI 상태를 확인하세요.` };
-  if (rateLimited) return { level: 'warning', message: `작성 안내 ${made}/${asked}장 — 중간에 구독 한도가 소진돼 멈췄습니다(시작 못 한 배치 ${skipped}개). 위쪽 카드부터 채웠습니다.` };
-  if (asked === 0) return { level: 'ok', message: '작성 안내를 새로 지을 카드가 없습니다.' };
-  return { level: 'ok', message: `작성 안내 ${made}/${asked}장` };
+  if (stalled && rateLimited) return { level: 'error', message: `${label} 0건(요청 ${asked}장) — 구독 한도 소진(rate_limited)입니다. 한도가 풀린 뒤 다음 회차에 위쪽 카드부터 다시 채웁니다.` };
+  if (stalled) return { level: 'error', message: `${label} 0건(요청 ${asked}장, 실패 배치 ${failed}개) — 구독 CLI 상태를 확인하세요.` };
+  if (rateLimited) return { level: 'warning', message: `${label} ${made}/${asked}장 — 중간에 구독 한도가 소진돼 멈췄습니다(시작 못 한 배치 ${skipped}개). 위쪽 카드부터 채웠습니다.` };
+  if (asked === 0) return { level: 'ok', message: `새로 지을 카드가 없습니다(${label}).` };
+  return { level: 'ok', message: `${label} ${made}/${asked}장` };
 }
 
 function main(argv) {
@@ -51,7 +51,7 @@ function main(argv) {
   if (!file || !fs.existsSync(file)) return 0;
   let summary;
   try { summary = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { console.log(`::warning::작성 안내 요약 파일을 읽지 못했습니다: ${file}`); return 0; }
-  const { level, message } = summaryVerdict(summary);
+  const { level, message } = summaryVerdict(summary, argv[3]);
   if (level === 'error') { console.log(`::error::${message}`); return 1; }
   if (level === 'warning') { console.log(`::warning::${message}`); return 0; }
   if (message) console.log(message);

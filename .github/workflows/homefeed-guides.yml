@@ -10,6 +10,7 @@ name: 홈판 벤치마크 작성 안내 · 제목
 #   - 안내가 제목보다 먼저: 제목 작업은 안내 작업이 성공한 뒤에만 돈다(needs). 안내가 한도에 닿은 회차에는 제목이 돌지 않는다.
 #   - 제목은 상위 창(--top) 안에서 제목 없는 카드만 회차 상한(--max)까지. 창 밖 카드는 화면의 [지금 제목 만들기](내 구독)로 받는다.
 #   - 안내가 0건이면 빨간불, 중간에 한도가 닿으면 경고(benchmark-run-summary.cjs). 다른 엔진으로 자동 전환하지 않는다(사장님 원칙).
+# 2026-12-25 사장님 "이 카드를 어떻게 쓰는지 모르겠다 — 각도를 틀거나 제목에 쓸 말을 알려 주고 그걸로 제목을 보여 달라" — 제목 20개 대신 카드마다 각도 셋을 짓는다.
 # 제목은 판 수집이 다음 회차에 판에 붙인다(앱 AI 비서 · 오늘의 추천이 판의 homeTitles 를 읽는다).
 # 회차마다 새 카드 228~501장(실측) — 판 수집 30분 안에서는 못 지어서 따로 뺐다.
 # 결과는 자기 파일(spa/public/data/homefeed-benchmark-guides.json)에만 쓴다. 판 파일을 두 작업이 같이 고치면
@@ -26,8 +27,8 @@ on:
         description: '이번 실행에서 새로 안내를 지을 카드 수 상한'
         default: '1000'
       title_max:
-        description: '이번 실행에서 새로 제목을 지을 카드 수 상한(회차당)'
-        default: '40'
+        description: '이번 실행에서 새로 각도와 제목을 지을 카드 수 상한(회차당)'
+        default: '26'
       title_top:
         description: '제목을 짓는 상위 창(추천 → 우선순위 순위 앞 N장, 0 이면 제한 없음)'
         default: '300'
@@ -113,6 +114,7 @@ jobs:
   #   근거(git 이력 실측 · 10/26~11/05, 100장 이상 만든 31회차): 상한 없이 돌 때 회차당 제목 중앙값 269장(최대 295, 40분 상한에 걸림) · 하루 4회차 = 하루 약 1,080장(Opus 540호출).
   #   주간 한도는 3주 연속 2.3~3.3일에 소진 — 안내+제목 합계를 이전 부하의 약 40%(3일/7일) 이하로 줄여야 7일을 버틴다.
   #   40장 × 4회차 = 하루 160장(Opus 80호출, 옛 부하의 약 15%). 상위 300 = 화면 앞 묶음인 ★ 추천 카드(289장, 29%)가 매시 섞이는 범위.
+  # 2026-12-25: 한 장에 드는 양을 구독 CLI 로 쟀다(Opus, 환산 비용) — 옛 제목 0.096 → 각도 묶음 0.15. 40장 → 26장이면 회차 합계가 같다.
   #   창 밖 카드와 상한을 넘은 카드는 화면의 [지금 제목 만들기](내 구독)로 받는다. 안내는 그런 길이 없어 안내가 우선이다.
   titles:
     needs: guides
@@ -133,7 +135,7 @@ jobs:
           done
           exit 1
       - name: Test title store rules
-        run: node --test scripts/enrich-benchmark-titles.test.cjs
+        run: node --test scripts/enrich-benchmark-titles.test.cjs scripts/enrich-benchmark-angles.test.cjs scripts/benchmark-material.test.cjs
       - name: 구독 CLI 폴백 준비
         uses: ./.github/actions/setup-subscription-agents
       - name: Checkout website
@@ -142,30 +144,37 @@ jobs:
           repository: cd000242-sudo/naver
           ssh-key: ${{ secrets.SITE_REPO_SSH_KEY }}
           path: site
-      - name: 소재별 홈판 제목 20개 생성(창고만)
+      # 재료(원문 본문 · 기사 · 실제 검색어)를 먼저 모으고, 카드마다 각도 셋과 제목을 짓는다. 기사 검색 한도가 끝난 회차는 원문만으로 짓는다.
+      - name: 소재별 각도와 홈판 제목 생성(창고만)
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          NAVER_CLIENT_ID: ${{ secrets.NAVER_CLIENT_ID }}
+          NAVER_CLIENT_SECRET: ${{ secrets.NAVER_CLIENT_SECRET }}
+          NAVER_APIHUB_KEY_ID: ${{ secrets.NAVER_APIHUB_KEY_ID }}
+          NAVER_APIHUB_KEY: ${{ secrets.NAVER_APIHUB_KEY }}
+          NAVER_APIHUB_KEY_POOL: ${{ secrets.NAVER_APIHUB_KEY_POOL }}
         run: >-
-          node scripts/enrich-benchmark-titles.js
+          node scripts/enrich-benchmark-angles.js
           --board=site/spa/public/data/homefeed-benchmarks.json
-          --store=site/spa/public/data/homefeed-benchmark-titles.json
-          --store-only
-          --max=${{ inputs.title_max || '40' }}
+          --guides=site/spa/public/data/homefeed-benchmark-guides.json
+          --store=site/spa/public/data/homefeed-benchmark-angles.json
+          --titles=site/spa/public/data/homefeed-benchmark-titles.json
+          --max=${{ inputs.title_max || '26' }}
           --top=${{ inputs.title_top || '300' }}
-          --concurrency=6
+          --concurrency=4
           --budget-min=40
-          --summary=tmp/title-run.json
-      - name: Publish only the title store
+          --summary=tmp/angle-run.json
+      - name: Publish only the angle and title stores
         working-directory: site
         run: |
           git config user.name 'leword-bot'
           git config user.email 'bot@leaderspro.kr'
-          git add spa/public/data/homefeed-benchmark-titles.json
+          git add spa/public/data/homefeed-benchmark-angles.json spa/public/data/homefeed-benchmark-titles.json
           if git diff --cached --quiet; then
-            echo 'No title changes.'
+            echo 'No angle changes.'
             exit 0
           fi
-          git commit -m "chore(homefeed): refresh benchmark home titles"
+          git commit -m "chore(homefeed): refresh benchmark angles and titles"
           for attempt in 1 2 3; do
             git pull --rebase origin main && git push origin HEAD:main && exit 0
             if [ -d .git/rebase-merge ] || [ -d .git/rebase-apply ]; then
@@ -177,6 +186,6 @@ jobs:
           echo '::error::Title publication failed.'
           exit 1
       # 2026-10-27 — 구독 한도 소진으로 새 제목 0건이 4일 이어졌는데 작업은 '성공'이었다. 발행은 마친 뒤, 0건이면 빨간불(실패 메일).
-      - name: 새 제목 0건이면 빨간불
+      - name: 새 각도 0건이면 빨간불
         if: always()
-        run: node -e "const fs=require('fs');const p='tmp/title-run.json';if(!fs.existsSync(p)){process.exit(0)}const s=JSON.parse(fs.readFileSync(p,'utf8'));if(s.stalled){console.log('::error::새 홈판 제목 0건(요청 '+s.asked+'장) — 구독 CLI 한도 소진 여부를 확인하세요.');process.exit(1)}console.log('새 제목 '+s.made+'/'+s.asked+'장')"
+        run: node scripts/benchmark-run-summary.cjs tmp/angle-run.json '각도 묶음'

@@ -21,12 +21,12 @@ test('제목 작업은 안내 작업이 끝나 성공한 뒤에만 돈다 — �
   assert.doesNotMatch(String(doc.jobs.titles.if), /always\(\)/, 'always() 를 쓰면 안내 실패에도 제목이 돈다');
 });
 
-test('제목 작업은 회차당 상한과 상위 창을 지킨다(기본 40장 · 상위 300장) — 전체 요청 1000 이 아니다', () => {
+test('각도 · 제목 작업은 회차당 상한과 상위 창을 지킨다(기본 26장 · 상위 300장) — 전체 요청 1000 이 아니다', () => {
   const run = runOf('titles', '홈판 제목');
   const max = /--max=\$\{\{ inputs\.title_max \|\| '(\d+)' \}\}/.exec(run);
   const top = /--top=\$\{\{ inputs\.title_top \|\| '(\d+)' \}\}/.exec(run);
   assert.ok(max && top, '--max / --top 이 입력값(title_max · title_top)과 기본값을 가진다');
-  assert.equal(Number(max[1]), 40);
+  assert.equal(Number(max[1]), 26, '한 장에 드는 양이 옛 제목의 약 1.5배라 40장에서 낮췄다(2026-12-25)');
   assert.equal(Number(top[1]), 300);
   assert.ok(Number(max[1]) <= Number(top[1]));
   assert.ok(doc.on.workflow_dispatch.inputs.title_max && doc.on.workflow_dispatch.inputs.title_top);
@@ -47,7 +47,17 @@ test('안내 작업은 요약을 남기고 마지막 단계가 0건이면 빨간
 test('두 작업 모두 새 테스트를 먼저 돌린다', () => {
   assert.match(runOf('guides', 'Test guide store rules'), /enrich-benchmark-guides\.test\.cjs/);
   assert.match(runOf('guides', 'Test guide store rules'), /homefeed-guides-workflow\.test\.cjs/);
-  assert.match(runOf('titles', 'Test title store rules'), /enrich-benchmark-titles\.test\.cjs/);
+  assert.match(runOf('titles', 'Test title store rules'), /enrich-benchmark-titles\.test\.cjs.*enrich-benchmark-angles\.test\.cjs.*benchmark-material\.test\.cjs/);
+});
+
+test('각도 작업은 판과 안내를 읽고 각도 · 제목 창고만 쓴다 — 판 파일을 같이 고치면 판 발행이 충돌한다', () => {
+  const run = runOf('titles', '홈판 제목');
+  for (const part of ['enrich-benchmark-angles.js', '--guides=', '--store=site/spa/public/data/homefeed-benchmark-angles.json', '--titles=site/spa/public/data/homefeed-benchmark-titles.json', '--summary=tmp/angle-run.json']) assert.ok(run.includes(part), part);
+  const add = /git add (.+)/.exec(runOf('titles', 'Publish only the angle and title stores'))[1];
+  assert.deepEqual(add.trim().split(/\s+/).map((p) => p.split('/').pop()), ['homefeed-benchmark-angles.json', 'homefeed-benchmark-titles.json']);
+  const list = steps('titles');
+  const check = list.findIndex((s) => /benchmark-run-summary\.cjs tmp\/angle-run\.json/.test(String(s.run || '')));
+  assert.ok(check > list.findIndex((s) => String(s.name || '').includes('Publish only')), '판정은 발행 뒤');
 });
 
 test('자동 폴백을 켜는 옵션 · 다른 엔진 인증 파일이 워크플로에 없다(사장님 원칙: 자동 폴백 금지)', () => {
