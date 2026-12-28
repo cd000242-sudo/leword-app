@@ -6,7 +6,7 @@
 import { HOLLOW_HOOK_RE } from '../benchmark-title-engine';
 import { HYPE_WORDS_RE } from './lexicon';
 import { compactKey, jaccard, numberCore, numberTokens, quoteSpans, titleTokens } from './text';
-import { ANGLE_KINDS, type AngleKind, type AnglePack, type PackAngle, type PackFact, type PackHook, type PackMaterial, type PackSource } from './angle-pack-types';
+import { ANGLE_KINDS, PACK_TOPICS, type AngleKind, type AnglePack, type PackAngle, type PackFact, type PackHook, type PackMaterial, type PackSource } from './angle-pack-types';
 
 export const TITLE_LENGTH = { min: 22, max: 50 } as const;
 /** Share of a fact's words that must be found in the source it names. */
@@ -79,6 +79,15 @@ export function titleProblem(title: string, card: PackMaterial, support: string,
   return [...tokens].some((word) => key.includes(compactKey(word))) ? '' : 'NO_ANCHOR';
 }
 
+/** The search words of an angle, or '' when one of them is nowhere in the pack's facts (it would look for another story). */
+export function keywordOf(value: unknown, support: string): string {
+  const text = clean(value, 40).replace(/[^0-9A-Za-z가-힣%.,·&+\- ]/g, ' ').replace(/\s+/g, ' ').trim();
+  const words = text.split(' ').filter(Boolean);
+  if (text.length < 4 || text.length > 26 || words.length < 2 || words.length > 5 || !safe(text)) return '';
+  const key = compactKey(support);
+  return numbersBacked(text, support) && words.every((word) => key.includes(compactKey(word))) ? text : '';
+}
+
 /** Turns the model's answer into a pack that can be shown, with the reasons for whatever was dropped. */
 export function checkPack(card: PackMaterial, raw: unknown): { pack: AnglePack | null; dropped: string[] } {
   const answer = (raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}) as Record<string, unknown>;
@@ -116,11 +125,12 @@ export function checkPack(card: PackMaterial, raw: unknown): { pack: AnglePack |
       else if (!titles.includes(title)) titles.push(title);
     }
     if (titles.length === 0) { drop('ANGLE_NO_TITLE'); continue; }
-    angles.push({ kind, why, photo, facts, titles: titles.slice(0, 2), search: suggestions.get(compactKey(row.search)) ?? '' });
+    angles.push({ kind, why, photo, facts, titles: titles.slice(0, 2), search: suggestions.get(compactKey(row.search)) ?? '', keyword: keywordOf(row.keyword, support) });
   }
 
+  const topic = PACK_TOPICS.find((name) => compactKey(name) === compactKey(answer.topic)) ?? '';
   const seen = clean(answer.seen, 90);
   const avoid = (Array.isArray(answer.avoid) ? answer.avoid : []).map((item) => clean(item, 90)).filter((item) => item !== '' && !UNSAFE.test(item)).slice(0, 2);
   const sound = safe(seen) && angles.length >= 2 && hooks.length >= 2;
-  return { pack: sound ? { seen, hooks: hooks.slice(0, 5), angles: angles.slice(0, 3), avoid } : null, dropped };
+  return { pack: sound ? { topic, seen, hooks: hooks.slice(0, 5), angles: angles.slice(0, 3), avoid } : null, dropped };
 }

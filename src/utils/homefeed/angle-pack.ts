@@ -11,7 +11,7 @@ import { requireJsonObject } from '../agent-cli/replyValidators';
 import { runWithAnyAgent } from '../agent-cli/runAny';
 import { feedTitleSamples } from '../benchmark-title-engine';
 import { checkPack } from './angle-pack-check';
-import { ANGLE_KINDS, type AnglePack, type PackMaterial, type PackSource } from './angle-pack-types';
+import { ANGLE_KINDS, PACK_TOPICS, type AnglePack, type PackMaterial, type PackSource } from './angle-pack-types';
 
 export * from './angle-pack-types';
 
@@ -38,11 +38,13 @@ export function buildAnglePackPrompt(card: PackMaterial, samples: readonly strin
     '이 소재가 속한 줄에서 비율이 높은 쪽부터 자료를 뒤져 본다. 자료에 그런 사실이 없으면 억지로 맞추지 않고 사실이 가장 센 쪽을 고른다. "누가 한 말"은 다른 각도가 모자랄 때만 쓴다.',
     '',
     '[할 일]',
+    `0. topic: 이 이야기로 글을 쓰면 네이버 블로그 주제 가운데 어디에 넣을지 하나만 고른다. 누가 썼는지가 아니라 무엇에 대한 이야기인지로 고른다(연예인이 무엇을 입었는지면 패션·미용, 그 사람의 소식이면 스타·연예인, 지원금이나 세금이면 비즈니스·경제). ${PACK_TOPICS.join(' / ')}`,
     '1. seen: 이미 다 나온 이야기를 한 줄(20~45자)로 적는다.',
     '2. hooks 5개: 제목에 박으면 손가락이 멈추는 말. 자료에 실제로 있는 구체적인 것만 쓴다(물건 이름, 색, 숫자, 장소, 나이, 옆 사람, 행동). "충격", "반전", "이유", "진심" 같은 빈말은 안 된다. word 2~12자, text 는 그 말 뒤의 사실 한 문장(60자 이내), src 는 자료 표시.',
     `3. angles 3개: 서로 다른 각도. seen 과 겹치지 않고 셋끼리도 겹치지 않는다. seen 이 옷차림 이야기여도 아직 아무도 안 짚은 다른 물건(귀걸이, 벨트, 가방, 배경)이면 새 각도다. 각도마다 친구에게 "○○ 있잖아, 글쎄 ___래" 한 문장으로 옮길 수 있어야 한다. 듣고 "그래서?"가 나오면 버린다. kind 는 다음에서 고르고 셋이 모두 달라야 한다: ${ANGLE_KINDS.join(' / ')}`,
     '   - why: 사람들이 왜 아직 궁금해하는지(45자 이내, 이 소재의 말로)',
     '   - search: 아래 실제 검색어 가운데 이 각도와 맞는 것 하나를 그대로. 없으면 빈칸',
+    '   - keyword: 이 각도의 기사를 뉴스에서 찾을 때 칠 말. 사람이나 물건 이름을 맨 앞에 두고 핵심 말을 이어 낱말 2~4개, 6~20자. facts 에 나온 말로만 짓고 조사, 문장부호, 제목 문구는 넣지 않는다(예: 김주원 NC 310억 계약)',
     '   - photo: 첫 사진으로 쓸 장면(30자 이내). 제목이 말한 바로 그것이 보이는 장면',
     '   - facts 4~6개: 이 각도로 글을 쓸 때 들어갈 사실. text 는 자료에 있는 말로 한 문장(70자 이내), src 는 자료 표시. 자료에 없는 숫자, 이름, 감정, 까닭은 쓰지 않는다. 금액은 "1,266만원"처럼 적는다. 자료끼리 숫자가 다르면 기사 쪽을 따른다',
     '   - titles 2개: 위 facts 로 지은 제목. 제목에 쓴 숫자는 바로 이 각도의 facts 에 똑같이 있어야 한다',
@@ -71,7 +73,7 @@ export function buildAnglePackPrompt(card: PackMaterial, samples: readonly strin
     ...card.posts.map((row, i) => source(`원문${i + 1}`, row)),
     ...card.news.map((row, i) => source(`기사${i + 1}`, row)),
     '',
-    '출력은 JSON 하나만: {"seen":"","hooks":[{"word":"","text":"","src":"기사1"}],"angles":[{"kind":"","why":"","search":"","photo":"","facts":[{"text":"","src":"원문1"}],"titles":["",""]}],"avoid":[""]}',
+    '출력은 JSON 하나만: {"topic":"","seen":"","hooks":[{"word":"","text":"","src":"기사1"}],"angles":[{"kind":"","why":"","search":"","keyword":"","photo":"","facts":[{"text":"","src":"원문1"}],"titles":["",""]}],"avoid":[""]}',
   ].join('\n');
 }
 

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildAnglePackPrompt, packForCard } from '../homefeed/angle-pack';
-import { checkPack, factProblem, titleProblem } from '../homefeed/angle-pack-check';
-import { ANGLE_KINDS, type PackMaterial } from '../homefeed/angle-pack-types';
+import { checkPack, factProblem, keywordOf, titleProblem } from '../homefeed/angle-pack-check';
+import { ANGLE_KINDS, PACK_TOPICS, type PackMaterial } from '../homefeed/angle-pack-types';
 
 /** 2026-12-25 사장님 "각도를 틀거나, 제목에 후킹으로 쓸 말과 중요한 내용을 알려 주고, 그걸로 만든 제목을 보여 달라". */
 const card: PackMaterial = {
@@ -15,11 +15,12 @@ const card: PackMaterial = {
 };
 const facts = (...list: [string, string][]) => list.map(([text, src]) => ({ text, src }));
 const answer = () => ({
+  topic: '패션·미용',
   seen: '장원영이 골반에 걸친 청바지를 입고 레드카펫에 섰다',
   hooks: [{ word: '귀걸이 1,266만원', text: '귀걸이는 불가리 제품으로 약 1,266만원이다', src: '원문1' }, { word: '실버 체인 벨트', text: '실버 체인 벨트를 했다', src: '원문2' }],
   angles: [
-    { kind: '돈과 값', why: '청바지보다 귀걸이가 훨씬 비쌌다', search: '장원영 귀걸이', photo: '귀걸이가 보이는 옆모습', titles: ['28만원 청바지에 1,266만원 귀걸이.. 장원영이 가요대전에 걸친 것', '장원영 청바지는 28만원, 정작 비싼 건 귀에 있었다'], facts: facts(['청바지는 약 28만원이다', '원문1'], ['귀걸이는 불가리 세르펜티 바이퍼다', '원문1'], ['귀걸이는 약 1,266만원이다', '원문1']) },
-    { kind: '예전과 지금', why: '작년과 올해 차림이 정반대다', search: '없는 검색어', photo: '작년 산타 차림과 올해 청바지', titles: ['작년엔 산타였는데.. 올해 장원영은 골반에 걸친 청바지였다'], facts: facts(['작년 가요대전에는 산타 콘셉트로 섰다', '원문2'], ['올해는 흰색 크롭톱과 청바지 차림이었다', '기사1'], ['실버 체인 벨트를 했다', '원문2']) },
+    { kind: '돈과 값', why: '청바지보다 귀걸이가 훨씬 비쌌다', search: '장원영 귀걸이', keyword: '장원영 불가리 귀걸이', photo: '귀걸이가 보이는 옆모습', titles: ['28만원 청바지에 1,266만원 귀걸이.. 장원영이 가요대전에 걸친 것', '장원영 청바지는 28만원, 정작 비싼 건 귀에 있었다'], facts: facts(['청바지는 약 28만원이다', '원문1'], ['귀걸이는 불가리 세르펜티 바이퍼다', '원문1'], ['귀걸이는 약 1,266만원이다', '원문1']) },
+    { kind: '예전과 지금', why: '작년과 올해 차림이 정반대다', search: '없는 검색어', keyword: '장원영 산타 콘셉트', photo: '작년 산타 차림과 올해 청바지', titles: ['작년엔 산타였는데.. 올해 장원영은 골반에 걸친 청바지였다'], facts: facts(['작년 가요대전에는 산타 콘셉트로 섰다', '원문2'], ['올해는 흰색 크롭톱과 청바지 차림이었다', '기사1'], ['실버 체인 벨트를 했다', '원문2']) },
   ],
   avoid: ['몸매를 평가하는 제목'],
 });
@@ -85,6 +86,24 @@ describe('각도 묶음 — 거르개', () => {
     const thin = answer(); thin.angles[1].facts = thin.angles[1].facts.slice(0, 2);
     expect(checkPack(card, thin).pack).toBeNull();
     for (const broken of [null, undefined, 'x', [], {}, { angles: 'x', hooks: 3 }]) expect(checkPack(card, broken).pack).toBeNull();
+  });
+});
+
+describe('각도 묶음 — 분야와 찾을 말(2026-12-28)', () => {
+  it('분야는 정해 둔 이름 하나만 받고, 고를 수 있는 이름을 지시문에 모두 준다', () => {
+    const prompt = buildAnglePackPrompt(card, []);
+    for (const topic of PACK_TOPICS) expect(prompt).toContain(topic);
+    expect(prompt).toContain('{"topic":"","seen":""');
+    expect(checkPack(card, answer()).pack?.topic).toBe('패션·미용');
+    for (const topic of ['패션 · 미용', '패션·미용 ']) expect(checkPack(card, { ...answer(), topic }).pack?.topic).toBe('패션·미용');
+    for (const topic of ['여행·생활', '', undefined, 3]) expect(checkPack(card, { ...answer(), topic }).pack).toMatchObject({ topic: '' });
+  });
+  it('각도마다 기사를 찾을 말을 남기고, 자료에 없는 말이 섞이면 비운다', () => {
+    expect(checkPack(card, answer()).pack?.angles.map((angle) => angle.keyword)).toEqual(['장원영 불가리 귀걸이', '장원영 산타 콘셉트']);
+    const support = '장원영 가요대전 청바지 28만원 불가리 귀걸이 1,266만원';
+    expect(keywordOf('장원영 귀걸이 1,266만원', support)).toBe('장원영 귀걸이 1,266만원');
+    expect(keywordOf('"장원영" 귀걸이?!', support)).toBe('장원영 귀걸이');
+    for (const bad of ['장원영 팔찌', '장원영 귀걸이 3,000만원', '장원영', '', undefined, '장원영 집 주소', '장원영 가요대전 청바지 28만원 불가리 귀걸이 1,266만원']) expect(keywordOf(bad, support)).toBe('');
   });
 });
 
