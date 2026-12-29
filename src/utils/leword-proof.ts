@@ -14,6 +14,7 @@
  *   ① 아직 한 번도 순위를 안 잰 것은 **분모에서 뺀다**(안 잰 것을 진 것으로 만들지 않는다).
  *   ② 표본이 MIN_FOR_RATE 미만이면 **비율을 말하지 않는다**(3건 중 1건을 33%라 적으면 거짓이다).
  *   ③ 못 잰 값(null)은 경계 계산에 안 쓴다.
+ *   ④ 이레가 지난 뒤에 본 글만 센다. 빨리 오른 글만 먼저 세면 적중률이 부풀고, 아직 안 오른 글은 진 것이 아니다.
  */
 
 /** LEWORD 가 고른 것에만 붙는 표시. 이게 없는 줄은 증명에서 뺀다. */
@@ -24,6 +25,9 @@ export const MIN_FOR_RATE = 5;
 
 /** 첫 페이지 = 블로그탭 10위 안. envelope.ts 의 WON_RANK 와 같은 뜻이다. */
 export const WON_RANK = 10;
+
+/** Won or lost is said once a post was looked at this many days after it went out, for winners and losers alike. */
+export const SETTLED_DAYS = 7;
 
 export interface PickFacts {
   /** 어느 판이 내놓았나. */
@@ -41,6 +45,8 @@ export interface TrackedLike {
   keyword: string;
   category?: string;
   registeredAt: string;
+  /** When the post went out. The app may find a post days later, and the weeks count from the post. */
+  postedAt?: string;
   history?: Array<{ checkedAt?: string; rank?: number | null }>;
   /** LEWORD 가 고를 때 잰 값. 옛 기록에는 없다. */
   pick?: PickFacts;
@@ -60,6 +66,9 @@ export interface ProofRow {
   facing: number | null;
 }
 
+/** How the posts written for one kind of seat did. A rate only from MIN_FOR_RATE posts on. */
+export interface SeatRecord { seat: string; tracked: number; measured: number; won: number; rate: number | null }
+
 export interface ProofSummary {
   /** LEWORD 가 고른 것 중 추적에 들어간 수. */
   tracked: number;
@@ -67,7 +76,7 @@ export interface ProofSummary {
   excluded: number;
   /** 그중 순위를 한 번이라도 잰 수 = 비율의 분모. */
   measured: number;
-  /** 아직 한 번도 안 잰 수. */
+  /** 이레가 안 됐거나 아직 안 잰 수. */
   pending: number;
   /** 첫 페이지(10위 안)에 든 수. */
   won: number;
@@ -77,6 +86,8 @@ export interface ProofSummary {
   wonMaxDocumentCount: number | null;
   /** 안 올라간 것 중 가장 작은 경쟁 글 수. 이 둘 사이가 이 블로그의 경계다. */
   lostMinDocumentCount: number | null;
+  /** The same count for each kind of seat, the most measured first. Rows without a measured seat are left out. */
+  bySeat: SeatRecord[];
   rows: ProofRow[];
   note: string | null;
 }
@@ -89,6 +100,27 @@ function bestRankOf(row: TrackedLike): number | null {
     .map((h) => num(h?.rank))
     .filter((r): r is number => r !== null && r > 0);
   return ranks.length > 0 ? Math.min(...ranks) : null;
+}
+
+export const startOf = (row: TrackedLike): number => Date.parse(row.postedAt || row.registeredAt);
+
+/** Looked at once it had its week. */
+function settled(row: TrackedLike): boolean {
+  const start = startOf(row);
+  return (row.history || []).some(({ checkedAt }) => {
+    const at = Date.parse(checkedAt || '');
+    return !Number.isFinite(at) || !Number.isFinite(start) || at - start >= SETTLED_DAYS * 86_400_000;
+  });
+}
+
+function countBySeat(rows: readonly ProofRow[]): SeatRecord[] {
+  const seats = [...new Set(rows.map((row) => row.seat).filter((seat): seat is string => Boolean(seat)))];
+  return seats.map((seat) => {
+    const mine = rows.filter((row) => row.seat === seat);
+    const measured = mine.filter((row) => row.checked).length;
+    const won = mine.filter((row) => row.won).length;
+    return { seat, tracked: mine.length, measured, won, rate: measured >= MIN_FOR_RATE ? won / measured : null };
+  }).sort((a, b) => b.measured - a.measured || b.tracked - a.tracked || a.seat.localeCompare(b.seat));
 }
 
 export function summarizeProof(rows: readonly TrackedLike[]): ProofSummary {
@@ -108,8 +140,8 @@ export function summarizeProof(rows: readonly TrackedLike[]): ProofSummary {
       bestRank: best,
       // 확인 기록이 한 줄이라도 있으면 잰 것이다. 순위가 null 인 건 '상위 목록에 없었다'는 결과다 —
       // 그걸 분모에서 빼면 승률이 부풀고, 봉투 분모에서 겪은 것과 같은 거짓이 된다.
-      checked: (row.history || []).length > 0,
-      won: best !== null && best <= WON_RANK,
+      checked: settled(row),
+      won: settled(row) && best !== null && best <= WON_RANK,
       searchVolume: facts ? num(facts.searchVolume) : null,
       documentCount: facts ? num(facts.documentCount) : null,
       seat: (facts && facts.seat) || null,
@@ -142,6 +174,7 @@ export function summarizeProof(rows: readonly TrackedLike[]): ProofSummary {
     rate,
     wonMaxDocumentCount: wonDocs.length > 0 ? Math.max(...wonDocs) : null,
     lostMinDocumentCount: lostDocs.length > 0 ? Math.min(...lostDocs) : null,
+    bySeat: countBySeat(out),
     rows: out,
     note,
   };

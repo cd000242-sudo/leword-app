@@ -46,6 +46,8 @@ import {
   type MyBlogProfile,
 } from '../../utils/blog-class/my-blog-lane';
 import { measureKeywords } from './seat-measure';
+import { readPublishedSeats, readSeatOrder, refreshOwnResults } from './own-results';
+import { seatKey, seatPlace, type PublishedSeat } from '../../utils/published-seats';
 import { normalizeBriefBoard } from '../topic-brief-pipeline';
 import { coverageGap, isNotWritable, type CoverageGap } from '../../utils/today-hybrid';
 import { expandAngles, fromAdvisorTrend, fromBenchmark, homefeedTitlesFor, newsTitlesFor, rankAnglesByCoverage, selectHomefeedPicks } from './daily-pick-hybrid';
@@ -117,6 +119,8 @@ export interface Picked extends Candidate {
   /** 내 크기와 견준 한 줄 — "30위 안에 붙어 본 말이 3,610까지 있다". */
   fitReason: string;
   myTopic: boolean;
+  /** 사이트가 첫 화면을 직접 열어 본 사실 한 줄(48시간 안). 없으면 안 열어 본 말이다. */
+  siteProof?: string;
 }
 
 /* ────────────────────────────── 후보 모으기 ────────────────────────────── */
@@ -276,8 +280,9 @@ export interface GateStats {
  *   - 검색량이 30위 안에 붙어 본 범위 밖이면 뺀다
  *   - 내가 이미 순위를 잰 말은 이미 쓴 글의 말이라 뺀다
  * 내 블로그 판이 앞 칸(MY_BLOG_FIRST)을 먼저 쓴다 — 이 판만 '너에게' 맞춰 찾은 말이다.
+ * placeOf 는 자리 차례(작을수록 앞) — 작은 블로그가 실제로 오른 말이 먼저이고, 내 글 성적이 쌓이면 그 차례로 바뀐다.
  */
-export function gateWithStats(candidates: readonly Candidate[], profile: MyBlogProfile | null, written: ReadonlySet<string>): GateStats {
+export function gateWithStats(candidates: readonly Candidate[], profile: MyBlogProfile | null, written: ReadonlySet<string>, placeOf: (keyword: string) => number = () => 0): GateStats {
   let offTopic = 0;
   let outOfBand = 0;
   let alreadyMine = 0;
@@ -308,10 +313,11 @@ export function gateWithStats(candidates: readonly Candidate[], profile: MyBlogP
     };
     (fromMyBlog ? mine : others).push(gated);
   }
-  // 다른 판 안에서는 좋은 것 먼저 — 붙어 본 주제, 글감이 붙은 것, 검색량 큰 순.
+  // 다른 판 안에서는 좋은 것 먼저 — 붙어 본 주제, 자리가 확인된 것, 글감이 붙은 것, 검색량 큰 순.
   // 내 블로그 판은 찾은 순서(씨앗마다 번갈아)를 그대로 둔다 — 한 씨앗이 앞자리를 다 먹지 않게 이미 줄세웠다.
   others.sort((a, b) =>
     (Number(b.myTopic) - Number(a.myTopic))
+    || (placeOf(a.candidate.keyword) - placeOf(b.candidate.keyword))
     || ((b.candidate.titles.length > 0 ? 1 : 0) - (a.candidate.titles.length > 0 ? 1 : 0))
     || ((b.candidate.searchVolume || 0) - (a.candidate.searchVolume || 0)));
   const gated = [...mine.slice(0, MY_BLOG_FIRST), ...spread(others), ...mine.slice(MY_BLOG_FIRST)];
@@ -518,11 +524,15 @@ export function seatRank(verdict: string): number {
 /**
  * 잰 줄들을 카드 셋과 탈락 목록으로 줄인다.
  * 내 크기는 자리를 재기 전에 이미 걸렀다(검색량 기준이라 자리를 재도 안 바뀐다). 여기서는 잰 판정만 본다.
+ *
+ * 작은 블로그가 이번 주에 실제로 첫 화면에 오른 말은 '잠김'이어도 반열림처럼 세운다(2026-12-29): 잠김은 제목이 똑같은
+ * 글의 수를 센 판정이고, 작은 블로그의 새 글이 그 화면에 있다는 것은 올라갈 수 있다는 직접 증거다. 카드에는 둘 다 적는다.
  */
 export function selectPicks(
   targets: readonly Gated[],
   rows: readonly MeasuredRow[],
   show: number = SHOW,
+  siteSeats: ReadonlyMap<string, PublishedSeat> = new Map(),
 ): { picks: Picked[]; rejected: Array<{ keyword: string; source: string; seat: string }>; measured: number } {
   const byKw = new Map(rows.map((r) => [flat(r.keyword), r]));
   const kept: Array<{ rank: number; i: number; pick: Picked }> = [];
@@ -534,7 +544,9 @@ export function selectPicks(
     // 못 잰 것(막힘·오류)은 잰 수에도, 탈락 목록에도 안 넣는다.
     if (!row || row.status !== 'ok' || !row.verdict) continue;
     measured += 1;
-    const rank = seatRank(String(row.verdict));
+    const siteSeat = siteSeats.get(seatKey(g.candidate.keyword));
+    const climbed = siteSeat?.group === 'small' && row.verdict === '잠김';
+    const rank = climbed ? 1 : seatRank(String(row.verdict));
     if (rank === 0) {
       closed.push({ keyword: g.candidate.keyword, source: g.candidate.source, seat: String(row.verdict) });
       continue;
@@ -551,6 +563,7 @@ export function selectPicks(
         measuredAt: row.measuredAt || new Date().toISOString(),
         fitReason: g.fitReason,
         myTopic: g.myTopic,
+        ...(siteSeat && siteSeat.group !== 'shut' ? { siteProof: siteSeat.proof } : {}),
       },
     });
   }
@@ -658,7 +671,9 @@ export async function runDailyPick(
   const writable = (c: Candidate) => !isNotWritable(c.keyword) && !/[^\p{L}\p{N}\s·&+\-]/u.test(c.keyword)
     && !(profile && c.searchVolume === null && (c.source === '실시간 틈새' || c.source === '유튜브'));
   const candidates = gatherCandidates(extra).filter(writable);
-  const stats = gateWithStats(candidates, profile, written);
+  const siteSeats = readPublishedSeats(started);
+  const seatOrder = readSeatOrder();
+  const stats = gateWithStats(candidates, profile, written, (keyword) => seatPlace(siteSeats.get(seatKey(keyword)), seatOrder));
   let angles: Candidate[] = [];
   try {
     const deps = await realMyBlogDeps();
@@ -705,7 +720,7 @@ export async function runDailyPick(
       ),
     });
     message = batch.message;
-    const chosen = selectPicks(targets, batch.rows as MeasuredRow[], SHOW);
+    const chosen = selectPicks(targets, batch.rows as MeasuredRow[], SHOW, siteSeats);
     // 빈 각도 — 고른 각도를 상위 10개 글 제목이 다뤘는지 센다(자리 실측이 읽은 제목 그대로).
     for (const r of batch.rows as any[]) topTitlesByKw.set(flat(r.keyword), Array.isArray(r.topTitles) ? r.topTitles as string[] : []);
     for (const p of chosen.picks) {
@@ -764,17 +779,20 @@ export async function runDailyPick(
   return result;
 }
 
-/** 사이트가 발행한 판 두 개를 받아 둔다 — 앱이 아직 안 만든 판의 후보도 쓴다. */
+const PUBLISHED: ReadonlyArray<[string, string]> = [
+  ['today-picks.json', 'https://leaderspro.kr/data/today-picks.json'],
+  ['youtube-gap.json', 'https://leaderspro.kr/data/youtube-gap.json'],
+  // 하이브리드(2026-10-06) — 내 주제 분야에서 지금 여러 채널이 다루는 소재.
+  ['homefeed-benchmarks.json', 'https://leaderspro.kr/data/homefeed-benchmarks.json'],
+  // 자리(2026-12-29) — 사이트가 첫 화면을 직접 열어 본 결과. 작은 블로그가 실제로 오른 말이 여기 적혀 있다.
+  ['seat-now.json', 'https://leaderspro.kr/data/seat-now.json'],
+];
+
+/** 사이트가 발행한 판을 받아 둔다 — 앱이 아직 안 만든 판의 후보도 쓴다. */
 async function pullPublished(): Promise<string[]> {
   const failed: string[] = [];
-  const targets: Array<[string, string]> = [
-    ['today-picks.json', 'https://leaderspro.kr/data/today-picks.json'],
-    ['youtube-gap.json', 'https://leaderspro.kr/data/youtube-gap.json'],
-    // 하이브리드(2026-10-06) — 내 주제 분야에서 지금 여러 채널이 다루는 소재.
-    ['homefeed-benchmarks.json', 'https://leaderspro.kr/data/homefeed-benchmarks.json'],
-  ];
   fs.mkdirSync(U('daily-pick'), { recursive: true });
-  for (const [name, url] of targets) {
+  for (const [name, url] of PUBLISHED) {
     try {
       const res = await (globalThis as any).fetch(`${url}?t=${Date.now()}`, { signal: AbortSignal.timeout(20000) });
       if (!res.ok) { failed.push(name); continue; }
@@ -836,7 +854,7 @@ async function refreshSelectedPick(force: boolean, progress?: Parameters<typeof 
   const state: PickRefreshState = { ...previous, blogId: record.blogId, checkedAt: new Date().toISOString(), error: null };
   try {
     state.sourceWarnings = await pullPublished();
-    if (state.sourceWarnings.length === 3 && !force) throw new Error('새 후보 자료를 받지 못했습니다');
+    if (state.sourceWarnings.length === PUBLISHED.length && !force) throw new Error('새 후보 자료를 받지 못했습니다');
     const { readTodayPlan } = await import('./advisor-today');
     const fingerprint = createHash('sha256').update(JSON.stringify([record, gatherCandidates(),
       readJson(U('daily-pick', 'homefeed-benchmarks.json'), null), readTodayPlan(record.blogId), [...readWritten(record.blogId)]] )).digest('hex');
@@ -856,7 +874,10 @@ async function refreshSelectedPick(force: boolean, progress?: Parameters<typeof 
 }
 export function startDailyPickScheduler(): void {
   if (refreshTimer) return;
-  const tick = () => { void refreshSelectedPick(false).catch((error) => console.warn('[DAILY-PICK] 자동 갱신 실패:', error?.message)); };
+  const tick = () => {
+    void refreshOwnResults().catch((error) => console.warn('[OWN-RESULTS] 내 글 성과를 못 챙겼습니다:', error?.message));
+    void refreshSelectedPick(false).catch((error) => console.warn('[DAILY-PICK] 자동 갱신 실패:', error?.message));
+  };
   refreshTimer = setInterval(tick, 30_000);
   refreshTimer.unref?.();
   initialRefreshTimer = setTimeout(tick, 30_000);

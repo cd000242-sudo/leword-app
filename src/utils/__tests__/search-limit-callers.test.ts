@@ -9,7 +9,7 @@ import { newsTitlesFor } from '../../main/handlers/daily-pick-hybrid';
 import { createRealToolDeps } from '../../main/assistant-tool-runner';
 import { measureFreshness } from '../pro-hunter-v12/freshness-measure';
 import { getNaverRankingKeywords } from '../naver-datalab-api';
-import { openApiRankPages } from '../open-api-rank-pages';
+import { firstThirtyPages, openApiRankPages } from '../open-api-rank-pages';
 import { estimateFromDocumentTotal } from '../../main/premiumFeatures';
 import { renderLewordProWeb } from '../../../apps/api/src/pro-web-site';
 import { ApiHubQuotaExhaustedError } from '../naver-api-hub-pool';
@@ -159,4 +159,10 @@ describe('B. callers that read total', () => {
     expect((await count(199, after))?.total).toBe(199);
     expect((await count(200, Date.parse('2027-01-24T00:00:00+09:00')))?.total).toBe(200);
   });
+});
+
+it('the first 30 results take two calls once a call answers 20 at most', () => {
+  expect(firstThirtyPages()).toEqual([{ display: 20, start: 1 }, { display: 20, start: 21 }]);
+  limits(BEFORE);
+  expect(firstThirtyPages()).toEqual([{ display: 30, start: 1 }]);
 });

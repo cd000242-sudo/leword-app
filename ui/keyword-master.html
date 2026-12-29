@@ -12233,6 +12233,7 @@
             + '<div style="font-size:13.5px; color:#e2e8f0; font-weight:600; word-break:keep-all;">' + dpEsc(p.fitReason) + '</div>'
             + (seatLine ? '<div style="font-size:12px; color:#94a3b8; margin-top:4px;">지금 ' + dpEsc(seatLine) + '입니다.</div>' : '')
             + (!wideOpen && p.seatReason ? '<div style="font-size:11.5px; color:#fbbf24; margin-top:4px;">' + dpEsc(p.seatReason) + '</div>' : '')
+            + (p.siteProof ? '<div style="font-size:12px; color:#22c55e; margin-top:4px;">' + dpEsc(p.siteProof) + '</div>' : '')
             + '</div>'
 
             + '<div style="display:flex; gap:14px; flex-wrap:wrap; font-size:12.5px; color:#94a3b8; margin-bottom:10px; font-variant-numeric:tabular-nums;">'
@@ -13794,7 +13795,7 @@
           if (!proof || proof.tracked === 0) {
             box.innerHTML = '<div style="padding:14px 16px; background:#0f172a; border:1px solid rgba(255,255,255,0.09); border-radius:12px; font-size:12.5px; color:#64748b; line-height:1.7;">'
               + '<b style="color:#e2e8f0;">아직 LEWORD 가 고른 글이 추적에 없습니다.</b><br>'
-              + '[오늘 쓸 한 편] 이나 [실시간 검색어] 카드에서 글을 쓰고 <b style="color:#94a3b8;">발행 주소를 넣으면</b> 여기에 쌓입니다.'
+              + '추천한 말로 글을 쓰면 <b style="color:#94a3b8;">앱이 내 블로그에서 새 글을 찾아</b> 여기에 쌓고, 7일 · 14일 · 28일 뒤 순위를 스스로 잽니다.'
               + (proof && proof.excluded ? ' (옛 자동 추출 기록 ' + proof.excluded + '건은 검색어가 아니라 제목 조각이라 세지 않습니다.)' : '')
               + '</div>';
             return;
@@ -13811,14 +13812,23 @@
               + (proof.lostMinDocumentCount != null ? '안 올라간 것 중 가장 작은 경쟁 글 <b style="color:#f87171;">' + Number(proof.lostMinDocumentCount).toLocaleString('ko-KR') + '개</b>' : '')
               + '<div style="font-size:11.5px; color:#64748b; margin-top:3px;">이 둘 사이가 지금까지 실측된 경계입니다.</div></div>'
             : '';
+          // 자리마다 따로 — 5개가 안 되면 비율 없이 센 수만 적는다(메인이 rate 를 null 로 준다).
+          const seats = (proof.bySeat || []).length
+            ? '<div style="margin-top:10px; font-size:12.5px; color:#cbd5e1; line-height:1.8;">'
+              + proof.bySeat.map((s) => rankEsc(s.seat) + ' — ' + (s.measured
+                ? '잰 글 ' + s.measured + '개 중 <b style="color:#22c55e;">' + s.won + '개</b> 첫 페이지' + (s.rate == null ? '' : ' (' + Math.round(s.rate * 100) + '%)')
+                : '쓴 글 ' + s.tracked + '개, 7일 뒤부터 셈')).join('<br>')
+              + '<div style="font-size:11.5px; color:#64748b; margin-top:3px;">한 자리에 5개가 쌓이면 [오늘 쓸 한 편]이 내 글이 잘 올라간 자리부터 고릅니다.</div></div>'
+            : '';
           box.innerHTML = '<div style="padding:14px 16px; background:#0f172a; border:1px solid rgba(251,191,36,0.22); border-radius:12px;">'
             + '<div style="font-size:13.5px; font-weight:700; color:#fbbf24; margin-bottom:10px;">LEWORD 가 고른 글의 성적표</div>'
             + '<div style="display:flex; gap:8px; flex-wrap:wrap;">'
             + tile('추적에 넣은 것', proof.tracked + '개')
-            + tile('순위를 잰 것', proof.measured + '개', proof.pending ? '아직 안 잰 것 ' + proof.pending : '')
+            + tile('순위를 잰 것', proof.measured + '개', proof.pending ? '7일이 안 됐거나 안 잰 것 ' + proof.pending : '')
             + tile('첫 페이지에 든 것', proof.won + '개', '10위 안')
             + tile('적중률', proof.rate == null ? '—' : Math.round(proof.rate * 100) + '%', proof.rate == null ? '표본 부족' : '')
             + '</div>'
+            + seats
             + edge
             + (proof.note ? '<div style="margin-top:9px; font-size:12px; color:#94a3b8;">' + rankEsc(proof.note) + '</div>' : '')
             + (proof.excluded ? '<div style="margin-top:6px; font-size:11.5px; color:#64748b;">옛 자동 추출 기록 ' + proof.excluded + '건은 검색어가 아니라 제목 조각이라 세지 않습니다.</div>' : '')
@@ -13877,7 +13887,7 @@
             const res = await window.electronAPI.invoke('exposure-auto-match', { autoExtract: true, perPost: 3 });
             if (prog) {
               prog.textContent = (res && res.success)
-                ? '새로 ' + (res.newMatches || 0) + '쌍 (지난 검색어에서 ' + (res.historyMatches || 0)
+                ? '새로 ' + (res.newMatches || 0) + '쌍 (추천한 말로 쓴 글 ' + (res.boardMatches || 0) + ' · 지난 검색어에서 ' + (res.historyMatches || 0)
                   + ' · 제목에서 검색량 실측으로 고른 것 ' + (res.autoExtractMatches || 0) + ') · 추적 합계 ' + (res.totalTracked || 0) + '쌍'
                   + (res.note ? ' · ' + res.note : '')
                 : ((res && res.error) || '뽑지 못했습니다');

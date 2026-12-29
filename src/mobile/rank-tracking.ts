@@ -16,6 +16,7 @@ import type {
 } from './contracts';
 import { extractNaverBlogPostIdentity } from '../utils/pro-hunter-v12/rank-url-normalizer';
 import { naverApiFetch } from '../utils/naver-api-hub';
+import { firstThirtyPages } from '../utils/open-api-rank-pages';
 
 interface RankTrackingOptions {
   exposureTrackedFile?: string;
@@ -251,17 +252,22 @@ async function checkRankWithNaverOpenApi(keyword: string, postUrl: string): Prom
   const clientSecret = process.env['NAVER_CLIENT_SECRET'] || process.env['NAVER_SEARCH_CLIENT_SECRET'] || '';
   if (!clientId || !clientSecret) return { rank: null, status: 'error' };
 
-  const response = await naverApiFetch(`https://openapi.naver.com/v1/search/blog.json?query=${encodeURIComponent(keyword)}&display=30&sort=sim`, {
-    headers: {
-      'X-Naver-Client-Id': clientId,
-      'X-Naver-Client-Secret': clientSecret,
-    },
-  });
-  if (response.status === 429 || response.status === 403) return { rank: null, status: 'blocked', method: 'naver-api' };
-  if (!response.ok) return { rank: null, status: 'error', method: 'naver-api' };
+  const links: string[] = [];
+  for (const { display, start } of firstThirtyPages()) {
+    const response = await naverApiFetch(`https://openapi.naver.com/v1/search/blog.json?query=${encodeURIComponent(keyword)}&display=${display}&start=${start}&sort=sim`, {
+      headers: {
+        'X-Naver-Client-Id': clientId,
+        'X-Naver-Client-Secret': clientSecret,
+      },
+    });
+    if (response.status === 429 || response.status === 403) return { rank: null, status: 'blocked', method: 'naver-api' };
+    if (!response.ok) return { rank: null, status: 'error', method: 'naver-api' };
 
-  const payload = await response.json().catch(() => null) as { items?: Array<{ link?: unknown }> } | null;
-  const links = (payload?.items || []).map((item) => compactText(item.link)).filter(Boolean);
+    const payload = await response.json().catch(() => null) as { items?: Array<{ link?: unknown }> } | null;
+    const page = (payload?.items || []).map((item) => compactText(item.link)).filter(Boolean);
+    links.push(...page);
+    if (page.length < display) break;
+  }
   return {
     ...parseRankFromLinks(links, postUrl),
     method: 'naver-api',

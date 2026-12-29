@@ -2,7 +2,7 @@
 // AI API 미사용 (RSS XML 파싱 + 토큰 매칭 + 모바일 SERP HTTP fetch)
 import { ipcMain, app } from 'electron';
 import axios from 'axios';
-import { summarizeProof } from '../../utils/leword-proof';
+import { LEWORD_PICK_CATEGORY, summarizeProof } from '../../utils/leword-proof';
 import * as cheerio from 'cheerio';
 import * as path from 'path';
 import * as fs from 'fs';
@@ -19,6 +19,8 @@ import { getNaverAutocompleteQuick } from '../../utils/naver-autocomplete';
 import { readSerpStructure, trustedSections } from '../../utils/naver-serp-structure';
 import { closeLocalSerpFetch, localSerpFetch, localSerpStats } from '../../utils/local-serp-fetch';
 import { NAVER_TABS } from '../../utils/naver-serp-rank';
+import { duePicks, plainPostUrl } from '../../utils/own-pick-match';
+import { firstThirtyPages } from '../../utils/open-api-rank-pages';
 
 interface BlogPost {
   url: string;
@@ -33,6 +35,10 @@ interface TrackedKeyword {
   postTitle: string;
   category?: string;
   registeredAt: string;
+  /** 글이 나간 때. 앱이 스스로 찾은 글은 며칠 늦게 등록되므로 7 · 14 · 28일은 이 날부터 센다. */
+  postedAt?: string;
+  /** 앱이 제목으로 찾은 짝. 사람이 같은 글을 다른 말로 넣으면 사람이 넣은 것이 남는다. */
+  foundByApp?: boolean;
   lastCheckedAt?: string;
   history: SerpCheck[];
   /**
@@ -140,7 +146,7 @@ function extractBlogIdPostNo(url: string): { blogId: string; postNo: string } {
 }
 
 // RSS XML → BlogPost[]
-async function fetchBlogPostsFromRss(rssUrl: string): Promise<BlogPost[]> {
+export async function fetchBlogPostsFromRss(rssUrl: string): Promise<BlogPost[]> {
   const resp = await axios.get(rssUrl, {
     timeout: 10000,
     headers: { 'User-Agent': 'Mozilla/5.0 (compatible; LEWORD-tracker/1.0)' },
@@ -353,22 +359,26 @@ async function checkSerpRankNaverApi(keyword: string, blogId: string, postNo: st
     const clientSecret = env.naverClientSecret || process.env['NAVER_CLIENT_SECRET'] || '';
     if (!clientId || !clientSecret) return { rank: null, status: 'error' }; // 키 없으면 폴백
 
-    const { url, headers } = transformNaverRequest(
-      `https://openapi.naver.com/v1/search/blog.json?query=${encodeURIComponent(keyword)}&display=30&sort=sim`,
-      {
-        'X-Naver-Client-Id': clientId,
-        'X-Naver-Client-Secret': clientSecret,
-      }
-    );
-    const resp = await axios.get(url, {
-      timeout: 10000,
-      headers,
-      validateStatus: () => true,
-    });
-    if (resp.status === 429) return { rank: null, status: 'blocked' };
-    if (resp.status !== 200) return { rank: null, status: 'error' };
-
-    const items = resp.data?.items || [];
+    const items: any[] = [];
+    for (const { display, start } of firstThirtyPages()) {
+      const { url, headers } = transformNaverRequest(
+        `https://openapi.naver.com/v1/search/blog.json?query=${encodeURIComponent(keyword)}&display=${display}&start=${start}&sort=sim`,
+        {
+          'X-Naver-Client-Id': clientId,
+          'X-Naver-Client-Secret': clientSecret,
+        }
+      );
+      const resp = await axios.get(url, {
+        timeout: 10000,
+        headers,
+        validateStatus: () => true,
+      });
+      if (resp.status === 429) return { rank: null, status: 'blocked' };
+      if (resp.status !== 200) return { rank: null, status: 'error' };
+      const page = resp.data?.items || [];
+      items.push(...page);
+      if (page.length < display) break;
+    }
     let rank = 0;
     const seen = new Set<string>();
     for (const it of items) {
@@ -444,15 +454,19 @@ function normalizeBlogRssUrl(input: string): string | null {
  * 노출 추적에 글 한 쌍(키워드 · 글 주소)을 등록한다. exposure-add-manual 과 설계실(2026-10-06 3차)이 같은 함수를 쓴다.
  * pick(고른 순간의 실측)은 준 것만 담는다 — 없으면 없는 채로 둔다(빈 값을 잰 것처럼 만들지 않는다).
  */
-export function addTrackedPost(p: { keyword: string; postUrl: string; postTitle?: string; category?: string; pick?: PickFacts }): { success: boolean; error?: string; totalTracked?: number } {
+export function addTrackedPost(p: { keyword: string; postUrl: string; postTitle?: string; category?: string; pick?: PickFacts; postedAt?: string; foundByApp?: boolean }): { success: boolean; error?: string; totalTracked?: number } {
   try {
     const kw = String(p?.keyword || '').trim();
     const url = String(p?.postUrl || '').trim();
     if (!kw || !url) return { success: false, error: 'keyword/postUrl 필수' };
-    const tracked = readJson<TrackedKeyword[]>(FILE_TRACKED(), []);
-    if (tracked.find(t => t.keyword === kw && t.postUrl === url)) {
+    const rows = readJson<TrackedKeyword[]>(FILE_TRACKED(), []);
+    const samePick = (t: TrackedKeyword) => p.category === LEWORD_PICK_CATEGORY && t.category === LEWORD_PICK_CATEGORY && plainPostUrl(t.postUrl) === plainPostUrl(url);
+    if (rows.some(t => t.keyword === kw && (t.postUrl === url || samePick(t)))) {
       return { success: false, error: '이미 등록됨' };
     }
+    const found = rows.find(t => t.foundByApp && samePick(t));
+    const tracked = rows.filter(t => t !== found);
+    const postedAt = p.postedAt || found?.postedAt;
     tracked.push({
       keyword: kw, postUrl: url,
       postTitle: p.postTitle || '',
@@ -460,10 +474,39 @@ export function addTrackedPost(p: { keyword: string; postUrl: string; postTitle?
       registeredAt: new Date().toISOString(),
       history: [],
       ...(p.pick ? { pick: p.pick } : {}),
+      ...(postedAt ? { postedAt } : {}),
+      ...(p.foundByApp ? { foundByApp: true } : {}),
     });
     writeJson(FILE_TRACKED(), tracked);
     return { success: true, totalTracked: tracked.length };
   } catch (err: any) { return { success: false, error: err?.message }; }
+}
+
+/** The rows as they are on disk now. */
+export const readTracked = (): TrackedKeyword[] => readJson<TrackedKeyword[]>(FILE_TRACKED(), []);
+
+/** The blog the user registered here, or else the one the blog check measured. */
+export function ownBlogRss(): string | null {
+  const configured = readJson<{ rssUrl?: string }>(FILE_CONFIG(), {}).rssUrl;
+  const measured = readJson<{ blogId?: string } | null>(path.join(app.getPath('userData'), 'blog-class', 'latest.json'), null)?.blogId;
+  return configured || (measured ? normalizeBlogRssUrl(measured) : null);
+}
+
+/** Adds one rank that was read from the result page. The file is read again so that nothing written meanwhile is lost. */
+export function recordRank(keyword: string, postUrl: string, rank: number | null): void {
+  const checkedAt = new Date().toISOString();
+  const inTop = (limit: number) => rank !== null && rank <= limit;
+  const check: SerpCheck = { checkedAt, inTop10: inTop(10), inTop30: inTop(30), rank };
+  writeJson(FILE_TRACKED(), readTracked().map((row) => (row.keyword === keyword && row.postUrl === postUrl
+    ? { ...row, lastCheckedAt: checkedAt, history: [...row.history, check].slice(-30) } : row)));
+}
+
+/** While a round below holds the rows in memory, nobody else may write the file: its last write would undo theirs. */
+let exposureRounds = 0;
+export const isExposureBusy = (): boolean => exposureRounds > 0;
+async function holdingRows<T>(work: () => Promise<T>): Promise<T> {
+  exposureRounds += 1;
+  try { return await work(); } finally { exposureRounds -= 1; }
 }
 
 export function setupExposureTrackingHandlers(): void {
@@ -564,13 +607,16 @@ export function setupExposureTrackingHandlers(): void {
   //    검색광고 키가 없으면 2차는 건너뛰고 그 사실을 note 로 알린다 — 조각을 대신 넣지 않는다.
   if (!ipcMain.listenerCount('exposure-auto-match')) {
     ipcMain.handle('exposure-auto-match', async (_e, payload?: { autoExtract?: boolean; perPost?: number }) => {
+      // First the posts written for a word of our own boards: only those can say whether a recommended word works.
+      const own = await (await import('./own-results')).refreshOwnResults({ force: true, ranks: false }).catch(() => ({ added: 0 }));
+      return holdingRows(async () => {
       try {
         const autoExtract = payload?.autoExtract !== false; // 기본 true
         const perPost = Math.max(1, Math.min(5, payload?.perPost || 3));
 
-        const cfg = readJson<{ rssUrl?: string }>(FILE_CONFIG(), {});
-        if (!cfg.rssUrl) return { success: false, error: 'RSS URL 미등록' };
-        const posts = await fetchBlogPostsFromRss(cfg.rssUrl);
+        const rss = ownBlogRss();
+        if (!rss) return { success: false, error: 'RSS URL 미등록' };
+        const posts = await fetchBlogPostsFromRss(rss);
         const kwHistory = readJson<Array<{ keyword: string; category?: string; recordedAt: string }>>(FILE_KEYWORD_HISTORY(), []);
         const tracked = readJson<TrackedKeyword[]>(FILE_TRACKED(), []);
         const existingKey = new Set(tracked.map(t => `${t.keyword}|${t.postUrl}`));
@@ -638,26 +684,29 @@ export function setupExposureTrackingHandlers(): void {
         writeJson(FILE_TRACKED(), tracked);
         return {
           success: true,
-          newMatches: historyMatches + autoExtractMatches,
+          newMatches: own.added + historyMatches + autoExtractMatches,
+          boardMatches: own.added,
           historyMatches,
           autoExtractMatches,
           totalTracked: tracked.length,
           note,
         };
       } catch (err: any) { return { success: false, error: err?.message }; }
+      });
     });
   }
 
   // 5. SERP 추적 1회 (전체 tracked 순회)
   //    v2.42.88: 차단 회피 — 직렬 호출 + 요청 간격 1.2s + 차단 감지 시 즉시 중단
   if (!ipcMain.listenerCount('exposure-run-serp-check')) {
-    ipcMain.handle('exposure-run-serp-check', async (event, payload?: { maxItems?: number }) => {
+    ipcMain.handle('exposure-run-serp-check', async (event, payload?: { maxItems?: number }) => holdingRows(async () => {
       try {
         const tracked = readJson<TrackedKeyword[]>(FILE_TRACKED(), []);
         if (tracked.length === 0) return { success: true, checked: 0, exposed: 0, blocked: 0 };
 
-        // 미체크 우선, 그 다음 오래된 체크 우선
-        const sorted = [...tracked].sort((a, b) => (a.history.length - b.history.length));
+        // 추천한 말로 쓴 글 중 잴 날(7 · 14 · 28일)이 된 것 먼저, 그 다음 미체크 우선 · 오래된 체크 우선
+        const due = new Set(duePicks(tracked, Date.now()));
+        const sorted = [...tracked].sort((a, b) => (Number(due.has(b)) - Number(due.has(a))) || (a.history.length - b.history.length));
         const maxItems = Math.min(payload?.maxItems || 50, sorted.length);
         const targets = sorted.slice(0, maxItems);
 
@@ -743,7 +792,7 @@ export function setupExposureTrackingHandlers(): void {
         await closeLocalSerpFetch().catch(() => undefined);
         return { success: false, error: err?.message };
       }
-    });
+    }));
   }
 
   // 6. 통계 / 대시보드 데이터
