@@ -14,11 +14,11 @@
  * 수집기(affiliate-campaigns-parse.js)는 다른 에이전트 소관이라 손대지 않는다. 이 판정은 enrich 쪽에서 한다.
  */
 
-/** 자리를 재 볼 후보. 검색량 · 문서수는 실측값이다. */
+/** 자리를 재 볼 후보. 검색량 · 문서수는 실측값이다. 문서수 null 은 못 잰 것(2027-01-25 부터 네이버는 200 까지만 센다). */
 export interface SlotCandidate {
   keyword: string;
   volume: number;
-  documentCount: number;
+  documentCount: number | null;
 }
 
 /** 자리 실측 결과(seat-measure 가 주는 그대로). */
@@ -36,8 +36,8 @@ export interface AffiliateSlot {
   measuredAt: string;
   keyword: string;
   volume: number;
-  documentCount: number;
-  ratio: number;
+  documentCount: number | null;
+  ratio: number | null;
   seat: { verdict: string; openSlot: number | null; facing: number };
 }
 
@@ -230,7 +230,7 @@ export function slotsFromSeats(
       measuredAt: seat.measuredAt,
       volume: candidate.volume,
       documentCount: candidate.documentCount,
-      ratio: Number((candidate.volume / Math.max(1, candidate.documentCount)).toFixed(4)),
+      ratio: candidate.documentCount === null ? null : Number((candidate.volume / Math.max(1, candidate.documentCount)).toFixed(4)),
       seat: { verdict: seat.verdict, openSlot: seat.openSlot, facing: seat.facing },
     }));
 }

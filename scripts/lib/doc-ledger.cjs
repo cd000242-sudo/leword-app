@@ -35,6 +35,27 @@ function ledgerCount(words, keyword, now = Date.now()) {
   return { docs: entry[0], at: new Date(at).toISOString() };
 }
 
+/**
+ * What a count passed on by a server is worth: the servers hand on NAVER's `total`, which stops at 200 from 2027-01-25.
+ * { documentCount, docsAt? }: the live count up to 199, else the ledger's with its day, else null.
+ */
+function trueCount(words, keyword, answer, now = Date.now()) {
+  const live = Number.isFinite(answer) ? answer : null;
+  if (!searchLimitsApply(now) || (live !== null && live < SEARCH_TOTAL_CAP)) return { documentCount: live };
+  const past = ledgerCount(words, keyword, now);
+  return past ? { documentCount: past.docs, docsAt: past.at } : { documentCount: null };
+}
+
+/**
+ * The count a candidate brings to the board batch. A failed request stays 0, which the gate drops as "not measured"; a word that
+ * NAVER only calls "200 or more" stays null, which the gate judges by its seat alone.
+ */
+function candidateCount(row) {
+  if (row.documentCountCapped === true) return null;
+  const count = Number(row.documentCount);
+  return Number.isFinite(count) ? count : null;
+}
+
 /** The twin of countStillUsable in src/utils/document-count-ledger.ts: a count that can no longer be measured again is kept for LEDGER_DAYS. */
 function countStillUsable(count, measuredAt, maxAgeMs, now = Date.now()) {
   const age = now - Date.parse(String(measuredAt ?? ''));
@@ -87,4 +108,4 @@ function ledgerText(words, builtAt) {
   return `{"schemaVersion":1,"builtAt":${JSON.stringify(builtAt)},"words":{\n${lines.join(',\n')}\n}}\n`;
 }
 
-module.exports = { LEDGER_DAYS, LAST_REAL_COUNT, LEDGER_FILE, ledgerKey, readLedger, ledgerCount, countStillUsable, mergeCounts, countsInBoard, ledgerText };
+module.exports = { LEDGER_DAYS, LAST_REAL_COUNT, LEDGER_FILE, ledgerKey, readLedger, ledgerCount, trueCount, candidateCount, countStillUsable, mergeCounts, countsInBoard, ledgerText };

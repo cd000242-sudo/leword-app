@@ -43,6 +43,7 @@ const { orderForPublish } = require('../src/utils/board-order');
 // 죽은 행 — 카드로 답이 나오는 검색어·수익 판정 bad. 등급(검색량÷문서수)은 의도를 못 본다.
 const { judgeDeadRow } = require('../src/utils/board-dead-rows');
 const { repairGoldenBoardTitles } = require('./repair-golden-board-titles');
+const { searchLimitsApply } = require('./lib/naver-search-limits.cjs');
 const { classifyGoldenShortTrend, retainGoldenShortTrend, shortTrendCandidates, unknownGoldenShortTrend } = require('../src/utils/golden-short-trend');
 
 const DEFAULT_DEST = path.join(
@@ -97,12 +98,14 @@ const financialRow = row => /비즈니스|경제|금융|재테크|지원금/.tes
 const trendKey = row => String(row.keyword || '').normalize('NFKC').replace(/\s/g, '').toLowerCase();
 function eligibleTrendCandidate(row, nowMs) {
   if (!row || !trendKey(row) || !financialRow(row)) return false;
+  // From 2027-01-25 a big word has no count any more; the row says so with null.
+  const uncounted = row.documentCount === null && searchLimitsApply(nowMs);
   const at = Date.parse(row.measuredAt || '');
   const sampled = row.serp?.sampledTitles ?? row.sampledTitles;
   const facing = row.serp?.exactTitleHits ?? row.facingPosts;
   if (!Number.isFinite(at) || at > nowMs || nowMs - at > 7 * 86400000
     || !Number.isFinite(row.searchVolume) || row.searchVolume <= 0
-    || !Number.isFinite(row.documentCount) || row.documentCount < 0
+    || (!uncounted && !(Number.isFinite(row.documentCount) && row.documentCount >= 0))
     || !Number.isFinite(sampled) || sampled < 5
     || !Number.isFinite(facing) || facing < 0 || facing > sampled) return false;
   const serpSections = trustedSections(row.serp || {}) || row.serpSections || [];

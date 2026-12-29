@@ -987,6 +987,8 @@ async function main() {
         regulatoryLabel: signals.regulatory.label,
         searchVolume: row.searchVolume,
         documentCount,
+        // "200 or more" is an answer; a request that failed is not. The batch keeps the first as null and drops the second.
+        ...(documentCount === null && isDocumentCountCapped(row.keyword) ? { documentCountCapped: true } : {}),
         seed: row.seed,
         // 확장·연관 여부 — 배치·발행이 이름 그대로 옮겨야 화면까지 간다(필드 복사 누락 사고 재발 방지).
         seedKind: row.seedKind || null,
@@ -1231,6 +1233,8 @@ async function main() {
             regulatoryLabel: signals.regulatory.label,
             searchVolume: seedRow.searchVolume,
             documentCount,
+            // "200 or more" is an answer; a request that failed is not. The batch keeps the first as null and drops the second.
+            ...(documentCount === null && isDocumentCountCapped(seedRow.keyword) ? { documentCountCapped: true } : {}),
             seed: `승격:${seedRow.fromKeyword}`,
             longTail: seedRow.keyword.split(/\s+/).filter(Boolean).length >= minWords,
             inRealtime: false,

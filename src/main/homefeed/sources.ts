@@ -9,7 +9,7 @@
  *   og:image           기사 페이지 대표이미지 — 주소마다 한 번(캐시)
  */
 import { fetchNewestItems } from '../../utils/naver-newest-items';
-import { withinSearchLimits } from '../../utils/naver-search-limits';
+import { searchLimitsApply, withinSearchLimits } from '../../utils/naver-search-limits';
 import { getSignalBzKeywords } from '../../utils/signal-bz-crawler';
 import { parseNewsHeadlines, stripNewsMarkup } from '../../utils/issue-context';
 import type { HomefeedCollectorDeps, HomefeedBoardIssue, RankedKeyword } from './collector';
@@ -50,7 +50,9 @@ export async function fetchHomefeedNewsResponse(
   try {
     return await options.hubFetch(url, request());
   } catch (error) {
-    if (!(error instanceof ApiHubQuotaExhaustedError) || !credentials.clientId || !credentials.clientSecret) throw error;
+    // From 2027-01-25 NAVER restricts using a second key to get past the daily limit.
+    const mayChangeKeys = error instanceof ApiHubQuotaExhaustedError && !searchLimitsApply();
+    if (!mayChangeKeys || !credentials.clientId || !credentials.clientSecret) throw error;
     options.onFallback?.();
     return options.openFetch(withinSearchLimits(url), request());
   }

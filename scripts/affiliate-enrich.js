@@ -272,12 +272,13 @@ async function main() {
         let documentCount = null;
         try { documentCount = await getNaverBlogDocumentCount(cand.keyword, { config: openApi }); } catch { documentCount = null; }
         const seat = await measureSlotKeyword(cand.keyword);
-        measured.push({ candidate: { ...cand, documentCount: typeof documentCount === 'number' ? documentCount : 0 }, seat });
+        // An unknown count stays unknown: written as 0 it reads as "nobody wrote about it".
+        measured.push({ candidate: { ...cand, documentCount: typeof documentCount === 'number' ? documentCount : null }, seat });
       }
       const slots = slotsFromSeats(measured);
       // 잰 것을 그대로 남긴다 — 0건일 때 후보가 나빴는지, 자리가 정말 없는지 이 줄로만 알 수 있다.
       if (measured.length > 0) {
-        console.log(`  · ${String(item.name).slice(0, 20)} ← ${measured.map(({ candidate, seat }) => `${candidate.keyword}(검색량 ${candidate.volume} · 문서 ${candidate.documentCount} · ${seat ? `${seat.verdict} 정면${seat.facing}` : '못 잼'})`).join(' / ')}`);
+        console.log(`  · ${String(item.name).slice(0, 20)} ← ${measured.map(({ candidate, seat }) => `${candidate.keyword}(검색량 ${candidate.volume} · 문서 ${candidate.documentCount ?? '모름'} · ${seat ? `${seat.verdict} 정면${seat.facing}` : '못 잼'})`).join(' / ')}`);
       }
       if (slots.length > 0) {
         item.slots = slots;

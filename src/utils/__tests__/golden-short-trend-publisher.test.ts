@@ -58,6 +58,19 @@ describe('separate financial trend candidates', () => {
     expect(result.trendCandidates[0]).toMatchObject({ reason: '상위 검색결과 경쟁', facingPosts: 8, sampledTitles: 10 });
     expect(result.trendCandidates[0]).not.toHaveProperty('tier');
   });
+  it('takes a big word without a count from 2027-01-25, when NAVER stops counting at 200', async () => {
+    const later = Date.parse('2027-01-26T03:00:00Z');
+    const row = (extra: object) => rejected('소상공인 지원금 신청', { measuredAt: new Date(later).toISOString(), ...extra });
+    const previous = { rows: [{ keyword: '이전' }] };
+    const horizon = vi.fn(async () => '2027-01-25');
+    const measured = async (extra: object) => {
+      const fetchSeries = vi.fn(async () => raw);
+      await prepareTrendOnlyRound([], [row(extra)], previous, { ...options, nowMs: later, fetchHorizon: horizon, fetchSeries });
+      return fetchSeries.mock.calls.length;
+    };
+    expect(await measured({ documentCount: null })).toBe(1);
+    expect(await measured({ documentCount: undefined })).toBe(0);
+  });
   it('requires fresh real numeric evidence, financial intent and a live row', async () => {
     const invalid = [
       rejected('오래된 지원금', { measuredAt: '2026-09-01' }), rejected('미래 지원금', { measuredAt: '2026-10-01' }),

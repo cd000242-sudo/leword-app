@@ -175,6 +175,12 @@ describe('막힌 상품의 자리 넓히기', () => {
     expect(slots[0].seat).toEqual({ verdict: '반열림', openSlot: 4, facing: 1 });
   });
 
+  it('문서수를 모르는 말은 모른다고 싣는다 — 0 으로 적으면 비율이 검색량만큼 부풀어 가짜 황금이 된다', () => {
+    const seat = { keyword: '구강세정기 추천', openSlot: 4, facing: 1, verdict: '반열림', sampled: 10, measuredAt: '2027-01-26T01:00:00Z' };
+    const [slot] = slotsFromSeats([{ candidate: { keyword: '구강세정기 추천', volume: 1200, documentCount: null }, seat }]);
+    expect(slot).toMatchObject({ keyword: '구강세정기 추천', volume: 1200, documentCount: null, ratio: null });
+  });
+
   it('자리가 넓은 것부터 — 빈자리가 앞이고, 같으면 정면 글이 적은 쪽이 앞이다', () => {
     const slots = slotsFromSeats([
       { candidate: candidate('가', 500, 1000), seat: { keyword: '가', openSlot: null, facing: 1, verdict: '반열림', sampled: 10, measuredAt: 'x' } },

@@ -5,9 +5,16 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
-const { countsInBoard, ledgerCount, ledgerText, mergeCounts } = require('./lib/doc-ledger.cjs');
+const { candidateCount, countsInBoard, ledgerCount, ledgerText, mergeCounts, trueCount } = require('./lib/doc-ledger.cjs');
 
 const AFTER = Date.parse('2027-02-01T12:00:00+09:00');
+
+test('"200 or more" stays unknown on the way to the board, a failed request does not', () => {
+  assert.equal(candidateCount({ documentCount: null, documentCountCapped: true }), null);
+  assert.equal(candidateCount({ documentCount: null }), 0);
+  assert.equal(candidateCount({ documentCount: 4300 }), 4300);
+  assert.equal(candidateCount({}), null);
+});
 
 test('the newest real count wins, and nothing small, broken or measured after the cap gets in', () => {
   const start = { 가을단풍: [5000, 20261201] };
@@ -55,4 +62,16 @@ test('the command puts the three sources together and never makes the ledger sma
   assert.match(run(), /장부 1 → 4개/);
   assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(out, 'utf8')).words), ['가', '나', '다', '라']);
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('2027-01-25 부터 200 은 문서수가 아니다: 장부의 수와 센 날, 없으면 빈칸', () => {
+  const after = Date.parse('2027-01-26T09:00:00+09:00');
+  const ledger = { 겨울여행: [81234, 20270120] };
+  assert.deepEqual(trueCount(ledger, '겨울 여행', 200, after), { documentCount: 81234, docsAt: '2027-01-19T15:00:00.000Z' });
+  assert.deepEqual(trueCount(ledger, '새 말', 200, after), { documentCount: null });
+  assert.deepEqual(trueCount(ledger, '작은 말', 37, after), { documentCount: 37 });
+  assert.deepEqual(trueCount(ledger, '겨울 여행', undefined, after).documentCount, 81234, '워커가 비워 보내도 장부로 채운다');
+  const before = Date.parse('2027-01-20T09:00:00+09:00');
+  assert.deepEqual(trueCount(ledger, '겨울 여행', 90000, before), { documentCount: 90000 });
+  assert.deepEqual(trueCount(ledger, '겨울 여행', undefined, before), { documentCount: null });
 });

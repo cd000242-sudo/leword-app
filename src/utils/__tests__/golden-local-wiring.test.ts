@@ -19,7 +19,7 @@ describe('설치판에 실린다', () => {
     const needed = new Set(['app-script-shim.js', ...scripts]);
     for (const name of scripts) {
       for (const match of read(`scripts/${name}`).matchAll(/require\('\.\/([^']+)'\)/g)) {
-        needed.add(match[1].endsWith('.js') ? match[1] : `${match[1]}.js`);
+        needed.add(/\.[cm]?js$/.test(match[1]) ? match[1] : `${match[1]}.js`);
       }
     }
     for (const name of needed) expect(files, name).toContain(`scripts/${name}`);

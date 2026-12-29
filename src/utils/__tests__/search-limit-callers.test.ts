@@ -53,13 +53,17 @@ afterEach(() => {
 });
 
 describe('A. callers that asked sort=date', () => {
-  it('the homefeed open-API fallback stays inside the limits', async () => {
+  it('the homefeed news keeps to one key once the limits are in force, and changes keys only before that', async () => {
     const seen: string[] = [];
     const hubFetch = (async () => { throw new ApiHubQuotaExhaustedError(1); }) as typeof fetch;
     const openFetch = (async (url: string) => { seen.push(url); return new Response('{}'); }) as unknown as typeof fetch;
-    await fetchHomefeedNewsResponse('https://openapi.naver.com/v1/search/news.json?query=a&display=100&sort=date',
-      { clientId: 'i', clientSecret: 's' }, { hubFetch, openFetch });
-    expect(seen).toEqual(['https://openapi.naver.com/v1/search/news.json?query=a&display=20&sort=sim']);
+    const url = 'https://openapi.naver.com/v1/search/news.json?query=a&display=100&sort=date';
+    const ask = () => fetchHomefeedNewsResponse(url, { clientId: 'i', clientSecret: 's' }, { hubFetch, openFetch });
+    await expect(ask()).rejects.toThrow(ApiHubQuotaExhaustedError);
+    expect(seen).toEqual([]);
+    limits(BEFORE);
+    await ask();
+    expect(seen).toEqual([url]);
   });
 
   it('assistant news and daily-pick titles put the newest items first', async () => {

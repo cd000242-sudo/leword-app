@@ -66,13 +66,14 @@ export async function relatedSearches(keys, groups, { pause = 700 } = {}) {
   return { rows: [...found.values()], calls: calls.length, failed };
 }
 
-/** The hub first, the older open API second: the same answer from either. */
-async function askSearch(keys, hubPath, openPath, init = {}) {
+/** The hub first, the older open API second: the same answer from either. Searches keep to one key from 2027-01-25, when NAVER restricts a second one. */
+async function askSearch(keys, hubPath, openPath, init = {}, now = Date.now()) {
   const roads = [
     keys.hubId && [`${keys.hubBase}${hubPath}`, { 'X-NCP-APIGW-API-KEY-ID': keys.hubId, 'X-NCP-APIGW-API-KEY': keys.hubKey }],
     keys.openId && [`https://openapi.naver.com${openPath}`, { 'X-Naver-Client-Id': keys.openId, 'X-Naver-Client-Secret': keys.openSecret }],
   ].filter(Boolean);
-  for (const [url, headers] of roads) {
+  const oneKey = hubPath.startsWith('/search/') && limits.searchLimitsApply(now);
+  for (const [url, headers] of oneKey ? roads.slice(0, 1) : roads) {
     const answer = await ask(url, { ...init, headers: { ...headers, ...init.headers } }, 12_000, 'json');
     if (answer) return answer;
   }
@@ -96,7 +97,7 @@ export async function countPosts(keys, rows, { ledger = ledgerTools.readLedger()
     while (queue.length) {
       const row = queue.shift();
       const query = encodeURIComponent(row.keyword);
-      const answer = await askSearch(keys, `/search/v1/blog?query=${query}&display=1`, `/v1/search/blog.json?query=${query}&display=1`);
+      const answer = await askSearch(keys, `/search/v1/blog?query=${query}&display=1`, `/v1/search/blog.json?query=${query}&display=1`, {}, now);
       const total = Number(answer?.total);
       if (Number.isFinite(total) && !limits.isTotalCapped(total, now)) counted.push({ ...row, docs: total });
       await wait(60);

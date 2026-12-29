@@ -31,6 +31,7 @@ require('./load-project-env').loadProjectEnv();
 const fs = require('fs');
 const path = require('path');
 const { brightDataFetch } = require('../src/utils/brightdata-client');
+const { candidateCount } = require('./lib/doc-ledger.cjs');
 const { localSerpFetch, closeLocalSerpFetch, localSerpStats } = require('../src/utils/local-serp-fetch');
 const { createDirectSerpReader } = require('../src/utils/direct-serp-fetch');
 
@@ -124,7 +125,7 @@ function loadCandidates(inPath) {
       keyword,
       topic,
       searchVolume: Number.isFinite(Number(row.searchVolume)) ? Number(row.searchVolume) : null,
-      documentCount: Number.isFinite(Number(row.documentCount)) ? Number(row.documentCount) : null,
+      documentCount: candidateCount(row),
       /*
        * 후보 단계에서 붙인 라벨을 그대로 들고 간다.
        * 여기서 안 넘기면 검색 의도·시즌성·규제 위험이 보드까지 도달하지 못해

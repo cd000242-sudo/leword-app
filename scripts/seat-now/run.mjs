@@ -20,7 +20,7 @@ const readJson = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8
 
 /**
  * The newest 100 posts that match. The open API first: the hub has a daily limit that the other boards need. null = no answer.
- * From 2027-01-25 only the 20 best matches can be asked for: "did anyone aim at it this week" came out the same for 59 of 60 searches.
+ * From 2027-01-25 all boards share one key (a second one is restricted), and only the 20 best matches can be asked for: "did anyone aim at it this week" came out the same for 59 of 60 searches.
  */
 async function newestPosts(keys, keyword) {
   const query = `query=${encodeURIComponent(keyword)}&display=100&sort=date`;
@@ -28,7 +28,7 @@ async function newestPosts(keys, keyword) {
     keys.openId && [`https://openapi.naver.com/v1/search/blog.json?${query}`, { 'X-Naver-Client-Id': keys.openId, 'X-Naver-Client-Secret': keys.openSecret }],
     keys.hubId && [`${keys.hubBase}/search/v1/blog?${query}`, { 'X-NCP-APIGW-API-KEY-ID': keys.hubId, 'X-NCP-APIGW-API-KEY': keys.hubKey }],
   ].filter(Boolean);
-  for (const [url, headers] of roads) {
+  for (const [url, headers] of limits.searchLimitsApply() ? roads.slice(-1) : roads) {
     const answer = await ask(limits.withinSearchLimits(url), { headers }, 12_000, 'json');
     if (Array.isArray(answer?.items)) return answer.items;
   }

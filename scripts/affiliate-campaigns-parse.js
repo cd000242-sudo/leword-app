@@ -41,6 +41,8 @@ const arg = (name, fallback) => {
 };
 
 // 핵심 검색어는 정본 모듈이 낸다 — 사본을 만들면 화면과 배치가 갈라진다.
+const { readLedger, trueCount } = require('./lib/doc-ledger.cjs');
+const { searchLimitsApply } = require('./lib/naver-search-limits.cjs');
 const { productCoreKeyword: productKeyword } = require('../src/utils/product-core-keyword');
 
 /** 상위 10 제목 정면 대응. worker.js titleExactness 와 같은 규칙(낱덩어리 기준). */
@@ -167,13 +169,15 @@ function parseBrandConnect() {
 }
 
 // 상품명·니즈·롱테일에 같은 검색어의 문서수와 상위 제목을 붙인다.
-function createBlogMeasurement(creds, apiFetch = require('../src/utils/naver-api-hub').naverApiFetch, legacyFetch = fetch) {
+function createBlogMeasurement(creds, apiFetch = require('../src/utils/naver-api-hub').naverApiFetch, legacyFetch = fetch, { ledger = readLedger(), now = Date.now } = {}) {
   const headers = {
     'X-Naver-Client-Id': creds.naverClientId || process.env.NAVER_CLIENT_ID || '',
     'X-Naver-Client-Secret': creds.naverClientSecret || process.env.NAVER_CLIENT_SECRET || '',
   };
   const hasLegacy = Boolean(headers['X-Naver-Client-Id'] && headers['X-Naver-Client-Secret']);
   let legacyOnly = false;
+  // From 2027-01-25 NAVER restricts using a second key to get past the daily limit.
+  const mayChangeKeys = () => hasLegacy && !searchLimitsApply(now());
   return async (keyword) => {
     const url = new URL('https://openapi.naver.com/v1/search/blog.json');
     url.searchParams.set('query', keyword);
@@ -185,12 +189,12 @@ function createBlogMeasurement(creds, apiFetch = require('../src/utils/naver-api
         try {
           response = await apiFetch(url.href, request());
           // 구버전 설치판은 키 풀 오류 대신 첫 HUB 키의 일별 한도 응답을 그대로 반환한다.
-          if (hasLegacy && response.status === 429 && response.url && new URL(response.url).hostname.endsWith('.apigw.ntruss.com')) {
+          if (mayChangeKeys() && response.status === 429 && response.url && new URL(response.url).hostname.endsWith('.apigw.ntruss.com')) {
             const message = await response.text();
             if (/일별\s*사용량\s*한도|daily.{0,24}quota/i.test(message)) legacyOnly = true;
           }
         } catch (error) {
-          if (error?.name !== 'ApiHubQuotaExhaustedError' || !hasLegacy) return null;
+          if (error?.name !== 'ApiHubQuotaExhaustedError' || !mayChangeKeys()) return null;
           legacyOnly = true;
         }
       }
@@ -198,7 +202,7 @@ function createBlogMeasurement(creds, apiFetch = require('../src/utils/naver-api
       if (!response?.ok) return null;
       const payload = await response.json();
       if (!Number.isFinite(payload?.total) || payload.total < 0 || !Array.isArray(payload.items)) return null;
-      return { documentCount: payload.total, serpTop: titleExactness(payload.items.map(row => row?.title), keyword) };
+      return { documentCount: trueCount(ledger, keyword, payload.total, now()).documentCount, serpTop: titleExactness(payload.items.map(row => row?.title), keyword) };
     } catch { return null; }
   };
 }

@@ -17,6 +17,7 @@
 const fs = require('fs');
 const path = require('path');
 const { gradeOf: affiliateGoldenGrade } = require('./affiliate-golden-keywords.cjs');
+const { readLedger, trueCount } = require('./lib/doc-ledger.cjs');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const TREND_TTL_MS = 3 * DAY_MS;
@@ -239,6 +240,7 @@ async function main() {
 
   // 2) 시즌 검색어 측정 — 워커(서버 키) 검색량 · 문서수
   let measured = 0;
+  const ledger = readLedger();
   const compact = (s) => String(s || '').replace(/\s+/g, '').toUpperCase();
   for (let i = 0; i < plan.measure.length; i += 10) {
     const chunk = plan.measure.slice(i, i + 10);
@@ -247,9 +249,9 @@ async function main() {
       const volumes = new Map(Object.entries((vol && vol.volumes) || {}).map(([k, v]) => [compact(k), v]));
       for (const q of chunk) {
         const searchVolume = volumes.get(compact(q));
-        const documentCount = docs && docs.docs ? docs.docs[q] : undefined;
-        if (Number.isFinite(searchVolume) || Number.isFinite(documentCount)) {
-          store = patchEntry(store, q, { measure: { searchVolume: Number.isFinite(searchVolume) ? searchVolume : null, documentCount: Number.isFinite(documentCount) ? documentCount : null }, measureAt: at });
+        const { documentCount, docsAt } = trueCount(ledger, q, docs && docs.docs ? docs.docs[q] : undefined);
+        if (Number.isFinite(searchVolume) || documentCount !== null) {
+          store = patchEntry(store, q, { measure: { searchVolume: Number.isFinite(searchVolume) ? searchVolume : null, documentCount, ...(docsAt ? { docsAt } : {}) }, measureAt: at });
           measured += 1;
         }
       }
