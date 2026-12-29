@@ -9,6 +9,7 @@ import {
   NAVER_BLOG_DOCUMENT_COUNT_CACHE_TTL_MS,
   naverBlogDocumentCountQueryKey,
 } from '../utils/naver-blog-api';
+import { countStillUsable } from '../utils/document-count-ledger';
 
 const ARTICLE_TITLE_KEYWORD_RE = /(보도참고자료|보도자료|브리핑|해명자료|설명자료|첨부파일|공고문|입장문|마감\s*결과|결과\s*\d{1,2}\.\d{1,2}|고유가\s*피해지원금\s*신청.*지급\s*마감)/u;
 
@@ -75,7 +76,8 @@ export function hasFreshCanonicalDocumentCountMeasurement(
   const nowMs = now.getTime();
   return Number.isFinite(measuredAtMs)
     && measuredAtMs <= nowMs + 5 * 60 * 1000
-    && nowMs - measuredAtMs <= maxAgeMs;
+    && (nowMs - measuredAtMs <= maxAgeMs
+      || countStillUsable(metric.documentCount, metric.documentCountMeasuredAt, maxAgeMs, nowMs));
 }
 
 export function hasTrustedSearchVolumeMeasurement(metric: MobileKeywordMetric): boolean {

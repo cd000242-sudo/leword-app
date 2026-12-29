@@ -87,7 +87,9 @@ async function measureBlogPublishCount24h(
     if (!options.naverClientId || !options.naverClientSecret) return null;
     try {
         const { transformNaverRequest } = await import('../naver-api-hub');
-        const hubReq = transformNaverRequest(NAVER_BLOG_API, {
+        const { SEARCH_MAX_DISPLAY, searchLimitsApply } = await import('../naver-search-limits');
+        // The query goes into the url so the search limits can shrink it.
+        const hubReq = transformNaverRequest(`${NAVER_BLOG_API}?query=${encodeURIComponent(keyword)}&display=100&sort=date`, {
             'X-Naver-Client-Id': options.naverClientId,
             'X-Naver-Client-Secret': options.naverClientSecret,
             'User-Agent': UA,
@@ -95,7 +97,6 @@ async function measureBlogPublishCount24h(
         const res = await axios.get(hubReq.url, {
             timeout: FETCH_TIMEOUT,
             headers: hubReq.headers,
-            params: { query: keyword, display: 100, sort: 'date' },
             validateStatus: s => s < 500,
         });
         if (res.status !== 200 || !res.data?.items) return null;
@@ -104,6 +105,8 @@ async function measureBlogPublishCount24h(
         const now = Date.now();
         const oneDayAgo = now - 86400000;
         const items: any[] = res.data.items;
+        // Twenty best matches do not say how many were written today; only a list that holds every post does.
+        if (searchLimitsApply(now) && items.length >= SEARCH_MAX_DISPLAY) return null;
         const count = items.filter(item => {
             const ts = parsePostDate(item.postdate);
             return ts != null && ts >= oneDayAgo && ts <= now;

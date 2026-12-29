@@ -642,18 +642,7 @@ export async function analyzeSmartBlockKeywordsWithMetrics(
     });
 
     // 6. 황금비율 기준 정렬 (높은 순)
-    keywordsWithMetrics.sort((a, b) => {
-      // 먼저 황금비율로 정렬
-      const ratioDiff = (b.goldenRatio || 0) - (a.goldenRatio || 0);
-      if (Math.abs(ratioDiff) > 0.01) return ratioDiff;
-
-      // 황금비율 같으면 검색량으로
-      const svDiff = (b.searchVolume || 0) - (a.searchVolume || 0);
-      if (svDiff !== 0) return svDiff;
-
-      // 검색량도 같으면 문서수 적은 순
-      return (a.documentCount || 0) - (b.documentCount || 0);
-    });
+    keywordsWithMetrics.sort(compareSmartBlockMetrics);
 
     console.log(`[NAVER-SMART-BLOCK] 메트릭스 조회 완료: ${keywordsWithMetrics.length}개 키워드`);
     if (keywordsWithMetrics.length > 0) {
@@ -672,6 +661,22 @@ export async function analyzeSmartBlockKeywordsWithMetrics(
     console.error('[NAVER-SMART-BLOCK] 메트릭스 조회 실패:', error?.message || String(error));
     return { smartBlockKeywords: [], totalFound: 0 };
   }
+}
+
+export function compareSmartBlockMetrics(
+  a: { goldenRatio: number; searchVolume: number | null; documentCount: number | null },
+  b: { goldenRatio: number; searchVolume: number | null; documentCount: number | null },
+): number {
+  // 먼저 황금비율로 정렬
+  const ratioDiff = (b.goldenRatio || 0) - (a.goldenRatio || 0);
+  if (Math.abs(ratioDiff) > 0.01) return ratioDiff;
+
+  // 황금비율 같으면 검색량으로
+  const svDiff = (b.searchVolume || 0) - (a.searchVolume || 0);
+  if (svDiff !== 0) return svDiff;
+
+  // 검색량도 같으면 문서수 적은 순 (모르는 값은 뒤로)
+  return (a.documentCount ?? Number.MAX_SAFE_INTEGER) - (b.documentCount ?? Number.MAX_SAFE_INTEGER);
 }
 
 /**

@@ -1435,7 +1435,7 @@ export function setupKeywordDiscoveryHandlers(): void {
               const googleCseCx = env.googleCseId || process.env['GOOGLE_CSE_CX'] || process.env['GOOGLE_CSE_ID'] || '';
               const googleApiKey = env.googleApiKey || process.env['GOOGLE_API_KEY'] || '';
 
-              let docCount = 0;
+              let docCount: number | null = null;
               if (googleCseCx && googleApiKey) {
                 try {
                   const googleSearchUrl = `https://www.googleapis.com/customsearch/v1?key=${googleApiKey}&cx=${googleCseCx}&q=${encodeURIComponent(item.keyword)}&num=1`;
@@ -1455,9 +1455,9 @@ export function setupKeywordDiscoveryHandlers(): void {
               const estimatedSearchVolume = Math.max(1000, changeRateForCalc * 100);
 
               // 검색량/문서량 비율 계산 (낮을수록 황금 키워드)
-              const volumeToDocRatio = docCount > 0 && estimatedSearchVolume > 0
+              const volumeToDocRatio = docCount !== null && docCount > 0
                 ? (estimatedSearchVolume / docCount)
-                : docCount > 0 ? 0 : 999999;
+                : null;
 
               return {
                 keyword: item.keyword,

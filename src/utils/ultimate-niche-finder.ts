@@ -501,7 +501,8 @@ export async function findUltimateNicheKeywords(options: {
             const pc = metric?.pcSearchVolume || 0;
             const mobile = metric?.mobileSearchVolume || 0;
             const totalVolume = pc + mobile;
-            const docCount = metric?.documentCount || 5000; // 기본값
+            const docCount = metric?.documentCount;
+            if (typeof docCount !== 'number') continue; // unknown count: no niche verdict
 
             // Deep Niche 패턴 확인
             const isDeep = isDeepNichePattern(keyword);

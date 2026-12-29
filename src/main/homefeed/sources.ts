@@ -8,6 +8,8 @@
  *   사이트 이슈 보드   leaderspro.kr 발행본(issues[] 의 why · headlines)
  *   og:image           기사 페이지 대표이미지 — 주소마다 한 번(캐시)
  */
+import { fetchNewestItems } from '../../utils/naver-newest-items';
+import { withinSearchLimits } from '../../utils/naver-search-limits';
 import { getSignalBzKeywords } from '../../utils/signal-bz-crawler';
 import { parseNewsHeadlines, stripNewsMarkup } from '../../utils/issue-context';
 import type { HomefeedCollectorDeps, HomefeedBoardIssue, RankedKeyword } from './collector';
@@ -50,7 +52,7 @@ export async function fetchHomefeedNewsResponse(
   } catch (error) {
     if (!(error instanceof ApiHubQuotaExhaustedError) || !credentials.clientId || !credentials.clientSecret) throw error;
     options.onFallback?.();
-    return options.openFetch(url, request());
+    return options.openFetch(withinSearchLimits(url), request());
   }
 }
 
@@ -93,7 +95,7 @@ export function createHomefeedSourceDeps(store: HomefeedStore, options: { fetchI
       const { naverApiFetch } = require('../../utils/naver-api-hub');
       const cred = naverCredentials();
       const url = `https://openapi.naver.com/v1/search/news.json?query=${encodeURIComponent(keyword)}&display=${display}&sort=date`;
-      const response = await fetchHomefeedNewsResponse(url, cred, {
+      const found = await fetchNewestItems(url, (address) => fetchHomefeedNewsResponse(address, cred, {
         hubFetch: naverApiFetch as typeof fetch,
         openFetch: fetchImpl,
         onFallback: () => {
@@ -101,10 +103,10 @@ export function createHomefeedSourceDeps(store: HomefeedStore, options: { fetchI
           loggedNewsFallback = true;
           options.log?.('[HOMEFEED] API Hub 일일 한도 도달 — 연결된 네이버 뉴스 Open API로 수집합니다.');
         },
-      });
-      if (!response.ok) throw new Error(`뉴스 검색 ${response.status}`);
-      const json = await response.json() as { total?: unknown; items?: Array<Record<string, unknown>> };
-      const total = typeof json?.total === 'number' && Number.isFinite(json.total) ? json.total : null;
+      }));
+      if (!found.ok) throw new Error(`뉴스 검색 ${found.status}`);
+      const json: { items: Array<Record<string, unknown>> } = { items: found.items };
+      const total = found.total;
       return {
         total,
         items: parseNewsHeadlines(json, display).map((row) => {
@@ -119,6 +121,11 @@ export function createHomefeedSourceDeps(store: HomefeedStore, options: { fetchI
     fetchBlogDocCount: async (keyword) => {
       const { getNaverBlogDocumentCount } = require('../../utils/naver-blog-api');
       return getNaverBlogDocumentCount(keyword, { forceFresh: true, timeoutMs: 10_000 });
+    },
+
+    isBlogDocCountCapped: (keyword) => {
+      const { isDocumentCountCapped, normalizeNaverBlogBroadQuery } = require('../../utils/naver-blog-api');
+      return isDocumentCountCapped(normalizeNaverBlogBroadQuery(keyword));
     },
 
     fetchIssueBoard: async () => {

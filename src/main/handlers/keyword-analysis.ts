@@ -1,4 +1,7 @@
 // 키워드 분석 핸들러
+import { isDocumentCountCapped, normalizeNaverBlogBroadQuery } from '../../utils/naver-blog-api';
+import { isTotalCapped } from '../../utils/naver-search-limits';
+import { openApiRankPages } from '../../utils/open-api-rank-pages';
 import { ipcMain, app } from 'electron';
 import * as path from 'path';
 import * as fs from 'fs';
@@ -225,9 +228,10 @@ export function setupKeywordAnalysisHandlers(): void {
       console.warn('[KEYWORD-MASTER] 순위 실측 실패 → 오픈 API 폴백:', err?.message || err);
     }
 
-    let totalResults = 0;
-    for (let start = 1; start <= 401; start += 100) {
-      const url = `https://openapi.naver.com/v1/search/blog.json?query=${encodeURIComponent(data.keyword)}&display=100&start=${start}&sort=sim`;
+    let totalResults: number | null = 0;
+    const { pageSize, depth, starts } = openApiRankPages();
+    for (const start of starts) {
+      const url = `https://openapi.naver.com/v1/search/blog.json?query=${encodeURIComponent(data.keyword)}&display=${pageSize}&start=${start}&sort=sim`;
       const res = await naverApiFetch(url, {
         headers: {
           'X-Naver-Client-Id': clientId,
@@ -246,7 +250,7 @@ export function setupKeywordAnalysisHandlers(): void {
         };
       }
       const json: any = await res.json();
-      totalResults = Number(json.total || totalResults || 0);
+      totalResults = isTotalCapped(json.total) ? null : Number(json.total || totalResults || 0);
       const items = Array.isArray(json.items) ? json.items : [];
       for (let i = 0; i < items.length; i++) {
         const link = normalizeUrl(items[i]?.link || items[i]?.bloggerlink || '');
@@ -261,7 +265,7 @@ export function setupKeywordAnalysisHandlers(): void {
           };
         }
       }
-      if (items.length < 100) break;
+      if (items.length < pageSize) break;
     }
 
     return {
@@ -269,7 +273,7 @@ export function setupKeywordAnalysisHandlers(): void {
       totalResults,
       rankSource: 'open-api',
       estimated: true,
-      message: '상위 500개 네이버 블로그 결과에서 해당 URL을 찾지 못했습니다.'
+      message: `상위 ${depth}개 네이버 블로그 결과에서 해당 URL을 찾지 못했습니다.`
     };
   });
 
@@ -385,7 +389,7 @@ export function setupKeywordAnalysisHandlers(): void {
       return {
         competitors: competitors,
         keyword: keyword,
-        totalResults: data.total || 0,
+        totalResults: isTotalCapped(data.total) ? null : data.total || 0,
         measuredCount,
         measureNote,
       };
@@ -1789,6 +1793,8 @@ export function setupKeywordAnalysisHandlers(): void {
                 }
                 return measurement;
               }
+              // "200 or more": asking again says the same.
+              if (!measurement && isDocumentCountCapped(normalizeNaverBlogBroadQuery(keyword))) return null;
               console.warn(`[DOC-COUNT] ⚠️ "${keyword}" OpenAPI total 미확보 (${measurement.source}) — 공식 문서수로 표시하지 않음`);
               return null;
             } catch (error: any) {

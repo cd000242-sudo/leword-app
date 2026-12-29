@@ -13,6 +13,7 @@
  */
 
 import { EnvironmentManager } from './environment-manager';
+import { searchCallAllowed, withinSearchLimits } from './naver-search-limits';
 import {
   ApiHubKey,
   ApiHubKeyConfigSource,
@@ -136,9 +137,14 @@ function logKeySwitch(keys: ApiHubKey[], spentIndex: number): void {
  * HUB 키가 없으면 원본 그대로 나간다.
  */
 export async function naverApiFetch(
-  url: string,
+  requestedUrl: string,
   init: Omit<RequestInit, 'headers'> & { headers?: Record<string, string> } = {}
 ): Promise<Response> {
+  const url = withinSearchLimits(requestedUrl);
+  if (!searchCallAllowed(url)) {
+    // The words of NAVER's own daily limit: every caller already knows how to stop on them.
+    return new Response(JSON.stringify({ errorMessage: '이 작업의 일별 사용량 한도를 다 썼습니다.', errorCode: '010' }), { status: 429 });
+  }
   const keys = hubBrokenThisSession ? [] : getApiHubKeys();
   const hubUrl = keys.length > 0 ? mapLegacyUrlToHub(url, getApiHubBase()) : null;
   if (!hubUrl) {
@@ -188,9 +194,10 @@ export async function naverApiFetch(
  * 전부 끝났으면 naverApiFetch 와 같은 한 문장 오류를 던진다.
  */
 export function transformNaverRequest(
-  url: string,
+  requestedUrl: string,
   headers: Record<string, string>
 ): { url: string; headers: Record<string, string> } {
+  const url = withinSearchLimits(requestedUrl);
   const keys = hubBrokenThisSession ? [] : getApiHubKeys();
   if (keys.length === 0) return { url, headers };
   const hubUrl = mapLegacyUrlToHub(url, getApiHubBase());

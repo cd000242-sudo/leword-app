@@ -296,9 +296,10 @@ export async function createRealToolDeps(): Promise<AssistantToolDeps> {
     news: async (keyword) => {
       const { naverApiFetch } = await import('../utils/naver-api-hub');
       const url = `https://openapi.naver.com/v1/search/news.json?query=${encodeURIComponent(keyword)}&display=8&sort=date`;
-      const res = await naverApiFetch(url, { headers: { 'X-Naver-Client-Id': openApi.clientId, 'X-Naver-Client-Secret': openApi.clientSecret } });
-      if (!res.ok) throw new Error(`뉴스 검색 ${res.status}`);
-      const body = (await res.json()) as { items?: Array<{ title?: string; description?: string; pubDate?: string; link?: string }> };
+      const { fetchNewestItems } = await import('../utils/naver-newest-items');
+      const found = await fetchNewestItems(url, (address) => naverApiFetch(address, { headers: { 'X-Naver-Client-Id': openApi.clientId, 'X-Naver-Client-Secret': openApi.clientSecret } }));
+      if (!found.ok) throw new Error(`뉴스 검색 ${found.status}`);
+      const body = found as { items: Array<{ title?: string; description?: string; pubDate?: string; link?: string }> };
       const clean = (text: string | undefined) => String(text || '').replace(/<[^>]+>/g, '').replace(/&quot;/g, '"').replace(/&amp;/g, '&').trim();
       return (body.items || []).map((item) => ({ title: clean(item.title), description: clean(item.description).slice(0, 160), pubDate: String(item.pubDate || ''), link: String(item.link || '') }));
     },

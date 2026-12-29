@@ -29,6 +29,7 @@ import {
   HOMEFEED_NEWS_MEASURE_LIMIT, bucketNewsTimes, earliestNewsAt, isNewsNearFirstSeen, isNewsSampleCapped, leadFromEntry,
 } from '../../utils/homefeed/speed';
 import { compactKey, isRelevantSample, sameIssueKeyword } from '../../utils/homefeed/text';
+import { SEARCH_MAX_DISPLAY, isTotalCapped, searchLimitsApply } from '../../utils/naver-search-limits';
 import type { HomefeedStore } from './store';
 
 export interface RankedKeyword {
@@ -52,6 +53,8 @@ export interface HomefeedCollectorDeps {
   fetchHotLanes(): Promise<Partial<Record<'nate' | 'google' | 'daum', RankedKeyword[]>>>;
   hasNaverKeys(): boolean;
   fetchNews(keyword: string, display: number): Promise<HomefeedNewsResult>;
+  /** A null count that only means "200 or more" is not a source failure. */
+  isBlogDocCountCapped?(keyword: string): boolean;
   fetchBlogDocCount(keyword: string): Promise<number | null>;
   fetchIssueBoard(): Promise<{ publishedAt: string | null; issues: HomefeedBoardIssue[] } | null>;
   resolveOgImage(url: string): Promise<string | null>;
@@ -239,7 +242,8 @@ export async function collectHomefeedSnapshot(
   const issues: HomefeedIssueSnapshot[] = [];
   const newsObservations: Record<string, HomefeedNewsObservation> = {};
   // 뉴스 검색은 호출 횟수 그대로 한 번에 100건까지 받는다 — 막대와 '첫 기사 시각'을 재려면 표본이 넓어야 한다. 기존 표본은 앞의 newsSampleSize 건만 쓴다.
-  const newsDisplay = Math.max(settings.newsSampleSize, HOMEFEED_NEWS_MEASURE_LIMIT);
+  // 2027-01-25 부터는 한 번에 20건 · 하루 5,000번이라 이슈마다 한 쪽만 받는다(10분마다 세 쪽이면 하루 한도를 넘는다).
+  const newsDisplay = Math.max(settings.newsSampleSize, searchLimitsApply() ? SEARCH_MAX_DISPLAY : HOMEFEED_NEWS_MEASURE_LIMIT);
   let droppedSamples = 0;
 
   for (const item of keywords) {
@@ -262,7 +266,7 @@ export async function collectHomefeedSnapshot(
       news.attempted += 1;
       try {
         const result = await deps.fetchNews(item.keyword, newsDisplay);
-        newsTotal = result.total;
+        newsTotal = isTotalCapped(result.total) ? null : result.total;
         // 검색어와 어절이 겹치지 않는 기사는 버린다 — 다른 이슈 기사가 각도 · 재미 근거로 새는 걸 막는다.
         const sampled = result.items.slice(0, settings.newsSampleSize);
         const kept = sampled.filter((row) => isRelevantSample(item.keyword, row.title));
@@ -282,7 +286,7 @@ export async function collectHomefeedSnapshot(
       blog.attempted += 1;
       try {
         blogDocCount = await deps.fetchBlogDocCount(item.keyword);
-        if (blogDocCount === null) throw new Error('문서수를 받지 못했습니다');
+        if (blogDocCount === null && !deps.isBlogDocCountCapped?.(item.keyword)) throw new Error('문서수를 받지 못했습니다');
         blog.ok += 1;
       } catch (error) {
         blog.firstError = blog.firstError ?? errorText(error);

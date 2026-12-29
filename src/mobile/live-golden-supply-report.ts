@@ -10,6 +10,7 @@ import {
 } from './live-golden-category-policy';
 import { SEARCHAD_KEYWORD_BINDING_VERSION } from '../utils/searchad-result-alignment';
 import { NAVER_BLOG_DOCUMENT_COUNT_CACHE_TTL_MS } from '../utils/naver-blog-api';
+import { countStillUsable } from '../utils/document-count-ledger';
 
 export interface LiveGoldenHumanReview {
   reviewed: number;
@@ -285,7 +286,8 @@ export function buildLiveGoldenSupplyReport(
       || nowMs - searchVolumeMeasuredAtMs > MAX_VERIFIED_AGE_MS
       || !Number.isFinite(documentCountMeasuredAtMs)
       || documentCountMeasuredAtMs > nowMs + 5 * 60 * 1000
-      || nowMs - documentCountMeasuredAtMs > NAVER_BLOG_DOCUMENT_COUNT_CACHE_TTL_MS
+      || (nowMs - documentCountMeasuredAtMs > NAVER_BLOG_DOCUMENT_COUNT_CACHE_TTL_MS
+        && !countStillUsable(item.documentCount, item.documentCountMeasuredAt, NAVER_BLOG_DOCUMENT_COUNT_CACHE_TTL_MS, nowMs))
     ) {
       staleVerifiedCount += 1;
     }

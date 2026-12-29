@@ -7,6 +7,7 @@ import { benchmarkSniperPro } from '../utils/benchmark-sniper';
 import { getExtractorInstance } from '../utils/accurate-blog-index-extractor';
 import { browserPool } from '../utils/puppeteer-pool';
 import { naverApiFetch } from '../utils/naver-api-hub';
+import { isTotalCapped } from '../utils/naver-search-limits';
 
 let electronRuntime: typeof Electron | null = null;
 try {
@@ -63,6 +64,20 @@ export async function startKeywordMonitoring() {
   await checkAllMonitoringKeywords();
 }
 
+/** Rank and volume guessed from the document count; null when the count only says "200 or more". */
+export function estimateFromDocumentTotal(total: number): { rank: number; searchVolume: number } | null {
+  if (isTotalCapped(total)) return null;
+  // 문서수 기반 경쟁도 추정 (결정론적 — 문서수가 적을수록 상위노출 가능성 높음)
+  let rank: number;
+  if (total <= 100) rank = Math.min(5, Math.max(1, Math.round(total / 20)));
+  else if (total <= 500) rank = Math.round(10 + (total - 100) / 40);
+  else if (total <= 1000) rank = Math.round(20 + (total - 500) / 50);
+  else if (total <= 5000) rank = Math.round(30 + (total - 1000) / 100);
+  else rank = Math.round(50 + Math.min(50, Math.log10(total / 5000) * 30));
+  // 검색량 추정 (문서수 기반 — 결정론적)
+  return { rank, searchVolume: Math.floor(total * 3.5) };
+}
+
 async function checkAllMonitoringKeywords() {
   console.log(`[PREMIUM] ${monitoringKeywords.size}개 키워드 모니터링 체크 중...`);
 
@@ -84,6 +99,7 @@ async function checkAllMonitoringKeywords() {
     try {
       let currentRank = 0;
       let currentSearchVolume = 0;
+      let unmeasured = false;
 
       // 🔥 실제 네이버 블로그 검색으로 순위 확인
       if (naverClientId && naverClientSecret) {
@@ -100,21 +116,24 @@ async function checkAllMonitoringKeywords() {
             const searchData = await response.json();
             const total = searchData.total || 0;
 
-            // 문서수 기반 경쟁도 추정 (결정론적 — 문서수가 적을수록 상위노출 가능성 높음)
-            if (total <= 100) currentRank = Math.min(5, Math.max(1, Math.round(total / 20)));
-            else if (total <= 500) currentRank = Math.round(10 + (total - 100) / 40);
-            else if (total <= 1000) currentRank = Math.round(20 + (total - 500) / 50);
-            else if (total <= 5000) currentRank = Math.round(30 + (total - 1000) / 100);
-            else currentRank = Math.round(50 + Math.min(50, Math.log10(total / 5000) * 30));
-
-            // 검색량 추정 (문서수 기반 — 결정론적)
-            currentSearchVolume = Math.floor(total * 3.5);
-
-            console.log(`[PREMIUM] "${keyword}" 체크 완료: 문서수=${total}, 추정순위=${currentRank}, 추정검색량=${currentSearchVolume}`);
+            const estimate = estimateFromDocumentTotal(total);
+            unmeasured = estimate === null;
+            if (estimate) {
+              currentRank = estimate.rank;
+              currentSearchVolume = estimate.searchVolume;
+              console.log(`[PREMIUM] "${keyword}" 체크 완료: 문서수=${total}, 추정순위=${currentRank}, 추정검색량=${currentSearchVolume}`);
+            }
           }
         } catch (apiErr) {
           console.warn(`[PREMIUM] "${keyword}" API 호출 실패:`, apiErr);
         }
+      }
+
+      // Unknown stays unknown: no history point, no rank-change alert.
+      if (unmeasured) {
+        monitoringKeywords.set(keyword, { ...data, rank: undefined, searchVolume: undefined, lastChecked: new Date().toISOString() });
+        await new Promise(resolve => setTimeout(resolve, 200));
+        continue;
       }
 
       // API 실패 시 기본값 (결정론적 — 키워드 길이 기반 추정)

@@ -1,3 +1,5 @@
+import { SEARCH_LIMITS_FROM, SEARCH_TOTAL_CAP } from '../../../src/utils/naver-search-limits';
+
 export function renderLewordProWeb(): string {
   return `<!doctype html>
 <html lang="ko">
@@ -4161,6 +4163,8 @@ export function renderLewordProWeb(): string {
         const total = payload && typeof payload.total === 'number'
           ? payload.total
           : Number.NaN;
+        // From this day a total of ${SEARCH_TOTAL_CAP} only says "that many or more".
+        if (total >= ${SEARCH_TOTAL_CAP} && Date.now() >= ${SEARCH_LIMITS_FROM}) return null;
         return Number.isFinite(total) && total >= 0
           ? { total: total, measuredAt: new Date().toISOString() }
           : null;

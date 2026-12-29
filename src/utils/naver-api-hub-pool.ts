@@ -14,6 +14,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { normalizeCredentialPart, parseJsonOrPairPool } from './credential-pool-parse';
+import { searchLimitsApply } from './naver-search-limits';
 
 export interface ApiHubKey {
   keyId: string;
@@ -65,19 +66,24 @@ export function sanitizeApiHubKeyPool(rows: unknown): ApiHubKey[] {
   return dedupeKeys(cleaned);
 }
 
-/** Ordered, de-duplicated key list: main fields -> config pool -> env pool. */
+/**
+ * Ordered, de-duplicated key list: main fields -> config pool -> env pool.
+ * From 2027-01-25 NAVER restricts the use of several client IDs to get around the daily limit, so only the first key is used.
+ */
 export function collectApiHubKeys(
   config: ApiHubKeyConfigSource | null | undefined,
   env: NodeJS.ProcessEnv = process.env,
+  nowMs: number = Date.now(),
 ): ApiHubKey[] {
   const mainId = normalizeCredentialPart(config?.naverApiHubKeyId || env['NAVER_APIHUB_KEY_ID']);
   const mainKey = normalizeCredentialPart(config?.naverApiHubKey || env['NAVER_APIHUB_KEY']);
   const main: ApiHubKey[] = mainId && mainKey ? [{ keyId: mainId, key: mainKey }] : [];
-  return dedupeKeys([
+  const keys = dedupeKeys([
     ...main,
     ...sanitizeApiHubKeyPool(config?.naverApiHubKeyPool),
     ...sanitizeApiHubKeyPool(parseApiHubKeyPool(env['NAVER_APIHUB_KEY_POOL'] || '')),
   ]);
+  return searchLimitsApply(nowMs) ? keys.slice(0, 1) : keys;
 }
 
 export function apiHubKeyHash(item: ApiHubKey): string {

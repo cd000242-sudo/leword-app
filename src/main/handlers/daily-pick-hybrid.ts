@@ -231,11 +231,21 @@ async function openApiTitles(kind: 'news' | 'blog', keywords: readonly string[],
     const secret = cfg.naverClientSecret || process.env.NAVER_CLIENT_SECRET || '';
     if (!id || !secret) return out;
     const { naverApiFetch } = await import('../../utils/naver-api-hub');
+    const { fetchNewestItems } = await import('../../utils/naver-newest-items');
+    const call = (address: string) => naverApiFetch(address, { headers: { 'X-Naver-Client-Id': id, 'X-Naver-Client-Secret': secret } });
     for (const keyword of keywords) {
       try {
-        const res = await naverApiFetch(`https://openapi.naver.com/v1/search/${kind}.json?query=${encodeURIComponent(keyword)}&display=${display}&sort=${sort}`, { headers: { 'X-Naver-Client-Id': id, 'X-Naver-Client-Secret': secret } });
-        if (!res.ok) continue;
-        const body = (await res.json()) as { items?: Array<{ title?: string }> };
+        const url = `https://openapi.naver.com/v1/search/${kind}.json?query=${encodeURIComponent(keyword)}&display=${display}&sort=${sort}`;
+        let body: { items?: Array<{ title?: string }> };
+        if (sort === 'date') {
+          const found = await fetchNewestItems(url, call);
+          if (!found.ok) continue;
+          body = found;
+        } else {
+          const res = await call(url);
+          if (!res.ok) continue;
+          body = (await res.json()) as { items?: Array<{ title?: string }> };
+        }
         out.set(keyword, (body.items || []).map((i) => String(i.title || '').replace(/<[^>]+>/g, '').replace(/&quot;/g, '"').replace(/&amp;/g, '&').trim()).filter(Boolean));
       } catch { /* 한 키워드 실패는 넘긴다 */ }
     }

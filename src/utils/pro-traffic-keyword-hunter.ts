@@ -1423,6 +1423,11 @@ const SUFFIX_BOMB_TOKENS = new Set([
   '추천', '비교', '꿀팁', '방법', '정리', '총정리', '가격', '후기',
   '순위', '종류', '사용법', '하는법', '리뷰', '팁', '정보',
 ]);
+/** An unknown document count is not "fewer than 5,000". */
+export function isEarlyBirdCandidate(searchVolume: number | null | undefined, documentCount: number | null | undefined): boolean {
+  return (searchVolume || 0) > 300 && typeof documentCount === 'number' && documentCount < 5000;
+}
+
 /**
  * 🔥 v2.14.0 Phase H: 검색량 부족 시 monetizationBlueprint 생성 차단
  *   "월 X만원" 같은 공허한 수익 예측이 저품질 키워드에 붙는 것 방지
@@ -1918,7 +1923,7 @@ function getProApiCacheEntry(keyword: unknown, now = Date.now()): ProApiCacheEnt
   };
 }
 
-function setProApiCacheEntry(keyword: unknown, entry: ProApiCacheEntry): void {
+export function setProApiCacheEntry(keyword: unknown, entry: ProApiCacheEntry): void {
   const rawKeyword = String(keyword || '');
   const compactKey = proSearchAdCacheKey(rawKeyword);
   if (!compactKey) return;
@@ -6326,7 +6331,7 @@ export async function huntProTrafficKeywords(options: {
         const isNiche = (r.documentCount || 0) < 10000 && (r.goldenRatio || 0) > 1.2;
 
         // 🚀 Early Bird 감지: 검색량은 일정 수준 이상인데 문서수가 5,000건 이하인 경우 (스타/연예인 특화)
-        const isEarlyBird = (r.searchVolume || 0) > 300 && (r.documentCount || 0) < 5000;
+        const isEarlyBird = isEarlyBirdCandidate(r.searchVolume, r.documentCount);
         const issueForecast = isEarlyBird ? undefined : undefined;
 
         // 🆕 스마트블록 키워드 식별 및 점수 보너스 (키워드 특성 기반)
@@ -6765,7 +6770,7 @@ export async function huntProTrafficKeywords(options: {
           const isNiche = (r.documentCount || 0) < 10000 && (r.goldenRatio || 0) > 1.2;
 
           // 🚀 Early Bird 감지
-          const isEarlyBird = (r.searchVolume || 0) > 300 && (r.documentCount || 0) < 5000;
+          const isEarlyBird = isEarlyBirdCandidate(r.searchVolume, r.documentCount);
           const issueForecast = isEarlyBird ? undefined : undefined;
 
           return {
@@ -8018,7 +8023,8 @@ export function analyzeKeyword(
   mdpBonus += seasonalBonus;
   if (isEmptyHouse) mdpBonus += 10;
 
-  const totalScoreWithProfit = Math.min(100, totalScore + profitBonus + mdpBonus);
+  // Without a document count the profit figures were computed from 0 documents: no bonus.
+  const totalScoreWithProfit = documentCount === null ? totalScore : Math.min(100, totalScore + profitBonus + mdpBonus);
 
   const grade = determineGrade(totalScoreWithProfit, rookieFriendly.score);
 
@@ -8036,7 +8042,7 @@ export function analyzeKeyword(
     nicheInfo: { type: nicheType, score: blueOcean.score },
     grade,
     category: detectedCategory,
-    trendingReason: profitAnalysis?.gradeReason
+    trendingReason: documentCount === null ? undefined : profitAnalysis?.gradeReason
   };
 
   const goldenBackground = titleGen.analyzeGoldenBackground(freshKw);
@@ -8050,7 +8056,7 @@ export function analyzeKeyword(
 
   // 💰 수익 예상 계산 (끝판왕 v2.0!)
   let revenueEstimate = calculateRevenueEstimate(keyword, searchVolume, documentCount, goldenRatio, blueOcean.score);
-  if (profitAnalysis) {
+  if (profitAnalysis && documentCount !== null) {
     revenueEstimate = {
       dailyRevenue: `${profitAnalysis.estimatedDailyRevenue.toLocaleString()}원 ⚠️추정`,
       monthlyRevenue: `${profitAnalysis.estimatedMonthlyRevenue.toLocaleString()}원 ⚠️추정`,

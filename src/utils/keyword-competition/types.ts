@@ -186,8 +186,8 @@ export interface BeginnerGuide {
 export interface KeywordAnalysisResult {
   keyword: string;
   searchVolume: number;
-  publishVolume: number;
-  supplyDemandRatio: number;
+  publishVolume: number | null; // null = not measured
+  supplyDemandRatio: number | null;
   displayType: 'smartblock' | 'popular';
 
   // 스마트블록 분석
@@ -225,12 +225,12 @@ export interface KeywordAnalysisResult {
     withSpace: {
       keyword: string;
       searchVolume: number;
-      publishVolume: number;
+      publishVolume: number | null;
     };
     noSpace: {
       keyword: string;
       searchVolume: number;
-      publishVolume: number;
+      publishVolume: number | null;
     };
   };
 

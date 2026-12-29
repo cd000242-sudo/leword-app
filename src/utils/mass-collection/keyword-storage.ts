@@ -5,6 +5,7 @@
  * JSON 파일 기반으로 시작, 추후 SQLite로 업그레이드 가능
  */
 
+import { countStillUsable } from '../document-count-ledger';
 import * as fs from 'fs';
 import * as path from 'path';
 import {
@@ -184,7 +185,8 @@ export function hasFreshCanonicalStoredDocumentCount(
         && keyword.documentCountQueryKey === storedDocumentCountBroadQueryKey(keyword.keyword)
         && Number.isFinite(measuredAtMs)
         && measuredAtMs <= nowMs + 5 * 60 * 1000
-        && nowMs - measuredAtMs <= NAVER_BLOG_DOCUMENT_COUNT_CACHE_TTL_MS;
+        && (nowMs - measuredAtMs <= NAVER_BLOG_DOCUMENT_COUNT_CACHE_TTL_MS
+            || countStillUsable(keyword.documentCount, keyword.documentCountMeasuredAt, NAVER_BLOG_DOCUMENT_COUNT_CACHE_TTL_MS, nowMs));
 }
 
 // ============================================================================
@@ -249,8 +251,10 @@ function calculateGrade(searchVolume: number | null, documentCount: number | nul
  * 황금비율 계산
  */
 function calculateGoldenRatio(searchVolume: number | null, documentCount: number | null): number {
+    // An unknown count is not zero documents.
+    if (documentCount === null) return 0;
     const sv = searchVolume ?? 0;
-    const dc = documentCount ?? 0;
+    const dc = documentCount;
 
     if (dc === 0) return sv > 0 ? 999 : 0;
     return Math.round((sv / dc) * 100) / 100;

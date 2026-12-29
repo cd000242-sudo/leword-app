@@ -12,6 +12,8 @@ import * as path from 'path';
 import { isApiHubConfigured, isApiHubResponse, naverApiFetch } from './naver-api-hub';
 import { ApiHubQuotaExhaustedError } from './naver-api-hub-pool';
 import { normalizeCredentialPart, parseJsonOrPairPool, splitCredentialPool } from './credential-pool-parse';
+import { ledgerCount } from './document-count-ledger';
+import { isTotalCapped, searchLimitsApply } from './naver-search-limits';
 
 const NAVER_BLOG_OPENAPI_RATE_LIMIT_BACKOFF_MS = 2_500;
 const NAVER_BLOG_OPENAPI_MIN_REQUEST_INTERVAL_MS = 250;
@@ -181,6 +183,8 @@ export function getNaverBlogOpenApiCredentials(
       label: credential.label || `key-${out.length + 1}`,
     });
   }
+  // From 2027-01-25 NAVER restricts the use of several client IDs to get around the daily limit: the owner's own key only.
+  if (searchLimitsApply() && out.length > 1) return [out.find((item) => item.clientId === singleClientId) ?? out[0]];
   return out;
 }
 
@@ -365,8 +369,9 @@ function withNaverBlogOpenApiQuotaFileLock<T>(action: () => T): T {
     try {
       descriptor = fs.openSync(lockFile, 'wx', 0o600);
     } catch (error: any) {
-      if (error?.code !== 'EEXIST') throw error;
-      const lockStat = lstatQuotaPath(lockFile);
+      // Windows answers EPERM, not EEXIST, while another process is deleting the lock (searchad-quota-governor.ts does the same).
+      if (!['EEXIST', 'EPERM', 'EBUSY', 'EACCES'].includes(String(error?.code))) throw error;
+      const lockStat = error.code === 'EEXIST' ? lstatQuotaPath(lockFile) : null;
       if (lockStat?.isSymbolicLink() || (lockStat && !lockStat.isFile())) {
         throw new Error(`unsafe Naver OpenAPI quota lock file: ${lockFile}`);
       }
@@ -604,10 +609,12 @@ function getCachedNaverBlogDocumentCountMeasurement(
   keyword: string,
   nowMs = Date.now(),
 ): { total: number; measuredAtMs: number } | null {
+  const kept = ledgerCount(keyword, nowMs);
+  if (kept) return { total: kept.total, measuredAtMs: kept.measuredAtMs };
   loadNaverBlogDocumentCountCache();
   const key = documentCountCacheKey(keyword);
   const cached = key ? naverBlogDocumentCountCache.get(key) : undefined;
-  if (!cached) return null;
+  if (!cached || isTotalCapped(cached.total, nowMs)) return null;
   if (!isReusableDocumentCountTimestamp(cached.measuredAtMs, nowMs)) {
     naverBlogDocumentCountCache.delete(key);
     documentCountCacheDirty = true;
@@ -650,6 +657,19 @@ export function peekCachedNaverBlogDocumentCountMeasurement(
   };
 }
 
+/**
+ * From 2027-01-25 a count of 200 or more can only come from the ledger, so it is read before any call, forceFresh included.
+ * A number = the ledger's count, null = NAVER already said "200 or more", undefined = worth asking.
+ */
+function bigCountWithoutCall(query: string): number | null | undefined {
+  return ledgerCount(query)?.total ?? (isDocumentCountCapped(query) ? null : undefined);
+}
+
+/** The day the count now in use was really measured: the ledger's day for a big word after 2027-01-25, otherwise this moment. */
+export function documentCountMeasuredAt(keyword: string, nowMs = Date.now()): string {
+  return peekCachedNaverBlogDocumentCountMeasurement(keyword, nowMs)?.measuredAt ?? new Date(nowMs).toISOString();
+}
+
 function setCachedNaverBlogDocumentCount(keyword: string, total: number, nowMs = Date.now()): void {
   const key = documentCountCacheKey(keyword);
   if (!key || !Number.isFinite(total) || total < 0) return;
@@ -657,6 +677,15 @@ function setCachedNaverBlogDocumentCount(keyword: string, total: number, nowMs =
   naverBlogDocumentCountCache.set(key, { total, measuredAtMs: nowMs });
   documentCountCacheDirty = true;
   scheduleNaverBlogDocumentCountCacheSave();
+}
+
+/** Words whose answer was "200 or more" today: asking again costs a call and says the same. */
+const cappedUntilByKey = new Map<string, number>();
+const CAPPED_KEEP_MS = 24 * 60 * 60 * 1000;
+
+/** True when NAVER said "200 or more" and no real count is on file. The screen shows "200개 이상", never a number. */
+export function isDocumentCountCapped(keyword: string, nowMs = Date.now()): boolean {
+  return (cappedUntilByKey.get(documentCountCacheKey(keyword)) ?? 0) > nowMs;
 }
 
 /**
@@ -732,6 +761,8 @@ export async function getNaverBlogDocumentCount(
   const broadQuery = normalizeNaverBlogBroadQuery(keyword);
   const key = documentCountCacheKey(broadQuery);
   if (!key) return null;
+  const known = bigCountWithoutCall(broadQuery);
+  if (known !== undefined) return known;
   const canShare = !options.signal;
   const configScope = options.config?.clientId || 'environment';
   const inFlightKey = `${options.forceFresh === true ? 'fresh' : 'cached'}:${configScope}:${key}`;
@@ -862,9 +893,14 @@ async function fetchNaverBlogDocumentCount(
         console.warn(`[NAVER-BLOG-API] ⚠️ total 필드 없음:`, data);
         return null;
       }
+      rememberBlogTitles(keyword, data.items);
+      if (isTotalCapped(data.total)) {
+        cappedUntilByKey.set(documentCountCacheKey(keyword), Date.now() + CAPPED_KEEP_MS);
+        console.log(`[NAVER-BLOG-API] 문서수 200개 이상: "${keyword}" (정확한 수는 네이버가 알려 주지 않음)`);
+        return null;
+      }
       console.log(`[NAVER-BLOG-API] ✅ API 문서수: "${keyword}" = ${data.total.toLocaleString()}개`);
       setCachedNaverBlogDocumentCount(keyword, data.total);
-      rememberBlogTitles(keyword, data.items);
       return data.total;
       } finally {
         clearTimeout(timeoutId);

@@ -61,7 +61,7 @@ export async function analyzeKeywordCompetition(
     ]);
 
     console.log(`  - 검색량: ${searchVolume.toLocaleString()}`);
-    console.log(`  - 발행량: ${publishVolume.toLocaleString()}`);
+    console.log(`  - 발행량: ${publishVolume?.toLocaleString() ?? '미측정'}`);
     console.log(`  - 검색 결과: ${naverResult.popularItems?.length || 0}개`);
 
     // 🆕 띄어쓰기 O/X 버전 비교 (메인 키워드에 공백이 있는 경우만)
@@ -85,8 +85,8 @@ export async function analyzeKeywordCompetition(
           noSpace: { keyword: noSpaceKeyword, searchVolume: noSpaceSearchVol, publishVolume: noSpacePublishVol }
         };
 
-        console.log(`  - 공백O 검색량: ${searchVolume.toLocaleString()} / 문서수: ${publishVolume.toLocaleString()}`);
-        console.log(`  - 공백X 검색량: ${noSpaceSearchVol.toLocaleString()} / 문서수: ${noSpacePublishVol.toLocaleString()}`);
+        console.log(`  - 공백O 검색량: ${searchVolume.toLocaleString()} / 문서수: ${publishVolume?.toLocaleString() ?? '미측정'}`);
+        console.log(`  - 공백X 검색량: ${noSpaceSearchVol.toLocaleString()} / 문서수: ${noSpacePublishVol?.toLocaleString() ?? '미측정'}`);
       } catch (e) {
         console.log(`  - 띄어쓰기 버전 비교 실패`);
       }
@@ -193,7 +193,8 @@ export async function analyzeKeywordCompetition(
       const relatedKeywords = await collectRelatedKeywords(keyword);
       console.log(`  - 관련 키워드: ${relatedKeywords.length}개`);
 
-      easierKeywords = await getEasierKeywords(
+      // Their document counts are scaled from this one, so without it there are none to show.
+      easierKeywords = publishVolume === null ? [] : await getEasierKeywords(
         keyword,
         competitionScore,
         searchVolume,
@@ -214,7 +215,7 @@ export async function analyzeKeywordCompetition(
       keyword,
       searchVolume,
       publishVolume,
-      supplyDemandRatio: publishVolume > 0 ? searchVolume / publishVolume : 0,
+      supplyDemandRatio: publishVolume === null ? null : publishVolume > 0 ? searchVolume / publishVolume : 0,
       displayType: 'popular',
       popularAnalysis: {
         items: analyzedItems,
@@ -418,15 +419,15 @@ async function getSearchVolume(keyword: string): Promise<number> {
 /**
  * 발행량 조회 (100% 실제 API - 더미 데이터 차단!)
  */
-async function getPublishVolume(keyword: string, credentials?: NaverApiCredentials): Promise<number> {
+async function getPublishVolume(keyword: string, credentials?: NaverApiCredentials): Promise<number | null> {
   if (!credentials?.clientId || !credentials?.clientSecret) {
-    console.warn('[PUBLISH-VOLUME] ⚠️ API 키 없음 - 0 반환');
-    return 0; // 더미 데이터 대신 0 반환
+    console.warn('[PUBLISH-VOLUME] ⚠️ API 키 없음 - 미측정');
+    return null;
   }
 
   try {
     const broadQuery = normalizeNaverBlogBroadQuery(keyword);
-    if (!broadQuery) return 0;
+    if (!broadQuery) return null;
     const total = await getNaverBlogDocumentCount(broadQuery, {
       config: {
         clientId: credentials.clientId,
@@ -438,12 +439,12 @@ async function getPublishVolume(keyword: string, credentials?: NaverApiCredentia
       forceFresh: true,
       timeoutMs: 8_000,
     });
-    if (total === null) return 0;
+    if (total === null) return null;
     console.log(`[PUBLISH-VOLUME] ✅ 실제 API 결과: ${total}`);
     return total;
   } catch (error: any) {
     console.error('[PUBLISH-VOLUME] ❌ API 실패:', error.message);
-    return 0; // 더미 데이터 대신 0 반환
+    return null;
   }
 }
 

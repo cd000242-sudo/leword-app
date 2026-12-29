@@ -17,6 +17,7 @@
  *
  * 지어내지 않는 것: 카드에 없는 날짜·숫자는 검증기가 떨어뜨린다. 안 잰 자리는 '미측정'이다.
  */
+import { fetchNewestItems } from '../../utils/naver-newest-items';
 import { app, ipcMain } from 'electron';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -204,14 +205,13 @@ export async function runLocalBriefs(options: RunOptions = {}): Promise<LocalBri
     for (const query of queries) {
       const url = `https://openapi.naver.com/v1/search/news.json?query=${encodeURIComponent(query)}&display=50&sort=date`;
       try {
-        const res = await naverApiFetch(url, {
-          headers: { 'X-Naver-Client-Id': openApi.clientId, 'X-Naver-Client-Secret': openApi.clientSecret },
-        } as any);
-        newsCalls += 1;
-        if (res.ok) {
-          const data: any = await res.json().catch(() => null);
-          cards.push(...toFactCards((data && data.items) || [], field, seen));
-        }
+        const found = await fetchNewestItems(url, (address) => {
+          newsCalls += 1;
+          return naverApiFetch(address, {
+            headers: { 'X-Naver-Client-Id': openApi.clientId, 'X-Naver-Client-Secret': openApi.clientSecret },
+          } as any);
+        });
+        if (found.ok) cards.push(...toFactCards(found.items, field, seen));
       } catch { /* 이 질의만 건너뛴다 */ }
       await sleep(120);
     }

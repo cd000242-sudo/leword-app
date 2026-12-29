@@ -23,6 +23,7 @@
 import axios from 'axios';
 import {
     getNaverBlogDocumentCount,
+    isDocumentCountCapped,
     naverBlogDocumentCountQueryKey,
     normalizeNaverBlogBroadQuery,
     peekCachedNaverBlogDocumentCountMeasurement,
@@ -315,6 +316,7 @@ export async function measureDocumentCount(
                 };
             }
         }
+        if (!exactPhrase && isDocumentCountCapped(queryKeyword)) return null;
         const scraped = await scrapeNaverBlogDc(queryKeyword, scrapeTimeoutMs, opts.signal);
         throwIfAborted();
         if (scraped != null && scraped > 0) {
@@ -351,8 +353,9 @@ export async function measureDocumentCount(
 
     // [2] scrape — OpenAPI가 실패했을 때만 비신뢰 보조값으로 사용한다.
     // OpenAPI total과 HTML 숫자가 다르면 제품 공통 문서수 정의인 OpenAPI가 항상 우선이다.
+    // "200개 이상"이라는 답도 네이버의 답이다(2027-01-25부터). HTML 숫자로 메우지 않는다.
     let scrapeDc: number | null = null;
-    if (!opts.skipScrape && verifiedApiDc === null) {
+    if (!opts.skipScrape && verifiedApiDc === null && !(!exactPhrase && isDocumentCountCapped(queryKeyword))) {
         scrapeDc = await scrapeNaverBlogDc(queryKeyword, scrapeTimeoutMs, opts.signal);
         throwIfAborted();
     }

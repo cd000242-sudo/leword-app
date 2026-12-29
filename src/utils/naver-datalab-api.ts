@@ -3,6 +3,9 @@
  * 공식 API를 사용하여 키워드 트렌드 데이터를 안전하게 수집합니다.
  */
 
+import { countStillUsable } from './document-count-ledger';
+import { fetchNewestItems } from './naver-newest-items';
+import { isTotalCapped, searchLimitsApply } from './naver-search-limits';
 import { apiCache, cachedApiCall } from './api-cache';
 import { ErrorHandler } from './error-handler';
 import { rankRelatedKeywordCandidates } from './keyword-relevance';
@@ -13,6 +16,7 @@ import {
 } from './searchad-result-alignment';
 import {
   getNaverBlogDocumentCount,
+  isDocumentCountCapped,
   isNaverBlogOpenApiQuotaBlocked,
   NAVER_BLOG_DOCUMENT_COUNT_CACHE_TTL_MS,
   naverBlogDocumentCountQueryKey,
@@ -75,7 +79,8 @@ export function hasFreshCanonicalNaverDocumentCount(
     && result.isDocumentCountEstimated === false
     && Number.isFinite(measuredAtMs)
     && measuredAtMs <= nowMs + 5 * 60 * 1000
-    && nowMs - measuredAtMs <= NAVER_BLOG_DOCUMENT_COUNT_CACHE_TTL_MS;
+    && (nowMs - measuredAtMs <= NAVER_BLOG_DOCUMENT_COUNT_CACHE_TTL_MS
+      || countStillUsable(result.documentCount, result.documentCountMeasuredAt, NAVER_BLOG_DOCUMENT_COUNT_CACHE_TTL_MS, nowMs));
 }
 
 function canonicalBroadBlogDocumentQuery(keyword: string): string {
@@ -319,7 +324,7 @@ export async function checkKeywordsRecency(
 export interface TrendKeyword {
   rank: number;
   keyword: string;
-  changeRate: number;
+  changeRate: number | null;
   category: string;
   searchVolume?: number;
   relatedKeywords?: string[];
@@ -687,6 +692,8 @@ export async function getNaverRankingKeywords(
 
         // PC와 모바일 검색량 합산을 위해 두 번 호출
         let totalSearchVolume = 0;
+        // "200 or more" is not a volume: nothing is derived from it.
+        let capped = false;
 
         // PC 검색량
         try {
@@ -697,6 +704,7 @@ export async function getNaverRankingKeywords(
 
           if (pcResponse.ok) {
             const pcData = await pcResponse.json();
+            capped = capped || isTotalCapped(pcData.total);
             totalSearchVolume += parseInt(pcData.total || '0');
           }
         } catch (error) {
@@ -719,6 +727,7 @@ export async function getNaverRankingKeywords(
 
           if (mobileResponse.ok) {
             const mobileData = await mobileResponse.json();
+            capped = capped || isTotalCapped(mobileData.total);
             totalSearchVolume += parseInt(mobileData.total || '0');
           }
         } catch (error) {
@@ -731,6 +740,7 @@ export async function getNaverRankingKeywords(
             });
             if (pcResponse.ok) {
               const pcData = await pcResponse.json();
+              capped = capped || isTotalCapped(pcData.total);
               totalSearchVolume = parseInt(pcData.total || '0');
             }
           }
@@ -744,9 +754,9 @@ export async function getNaverRankingKeywords(
             results.push({
               rank: i + 1,
               keyword: keyword,
-              changeRate: popularity,
+              changeRate: capped ? null : popularity,
               category: '인기',
-              searchVolume: totalSearchVolume || 0 // PC+모바일 합산
+              searchVolume: capped ? undefined : totalSearchVolume || 0 // PC+모바일 합산
             });
           }
 
@@ -758,7 +768,7 @@ export async function getNaverRankingKeywords(
       }
     }
 
-    return results.sort((a, b) => b.searchVolume! - a.searchVolume!);
+    return results.sort((a, b) => (b.searchVolume ?? 0) - (a.searchVolume ?? 0));
 
   } catch (error: any) {
     console.error('[NAVER-RANK] API 호출 실패:', error);
@@ -992,6 +1002,7 @@ export async function getNaverKeywordSearchVolumeSeparate(
       const first = await fetchApi(originalKeyword);
       if (first !== null) return first;
       if (isNaverBlogOpenApiQuotaBlocked(config)) return null;
+      if (isDocumentCountCapped(normalizeNaverBlogBroadQuery(originalKeyword))) return null;
       await new Promise(r => setTimeout(r, 400));
       return await fetchApi(originalKeyword);
     };
@@ -1275,7 +1286,8 @@ export async function getNaverRelatedKeywords(
     // apiUrl과 headers는 이미 함수 시작 부분에서 선언됨
 
     // 🔧 개선: 여러 정렬 방식으로 검색하여 더 많은 연관 키워드 추출
-    const sortOptions = ['sim', 'date']; // 정확도순 + 최신순
+    // Once there is no newest-first order, the 'date' pass already reads the sim pages.
+    const sortOptions = searchLimitsApply() ? ['date'] : ['sim', 'date']; // 정확도순 + 최신순
     const allItems: any[] = [];
 
     // 여러 정렬 방식으로 검색하여 더 많은 결과 수집
@@ -1287,15 +1299,16 @@ export async function getNaverRelatedKeywords(
       });
 
       try {
-        const response = await naverApiFetch(`${apiUrl}?${params}`, {
+        const call = (address: string) => naverApiFetch(address, {
           method: 'GET',
           headers: headers
         });
 
-        if (response.ok) {
-          const data = await response.json();
-          const items = data.items || [];
-          allItems.push(...items);
+        if (sort === 'date') {
+          allItems.push(...(await fetchNewestItems(`${apiUrl}?${params}`, call)).items);
+        } else {
+          const response = await call(`${apiUrl}?${params}`);
+          if (response.ok) allItems.push(...((await response.json()).items || []));
         }
       } catch (err) {
         console.warn(`[NAVER-RELATED] ${sort}순 검색 실패:`, err);
