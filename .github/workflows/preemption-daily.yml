@@ -54,6 +54,7 @@ jobs:
           NAVER_CLIENT_SECRET: ${{ secrets.NAVER_CLIENT_SECRET }}
           NAVER_APIHUB_KEY_ID: ${{ secrets.NAVER_APIHUB_KEY_ID }}
           NAVER_APIHUB_KEY: ${{ secrets.NAVER_APIHUB_KEY }}
+          LEWORD_SEARCH_CALL_CEILING: '50'
           NAVER_APIHUB_KEY_POOL: ${{ secrets.NAVER_APIHUB_KEY_POOL }}
         run: node scripts/preemption-daily-candidates.js --out=daily-candidates.json
       # 2026-12-24: 유료 계정이 닫혀 검색 화면을 직접 연다(--fetcher=direct, 유료 호출 0).
@@ -68,6 +69,7 @@ jobs:
           NAVER_CLIENT_SECRET: ${{ secrets.NAVER_CLIENT_SECRET }}
           NAVER_APIHUB_KEY_ID: ${{ secrets.NAVER_APIHUB_KEY_ID }}
           NAVER_APIHUB_KEY: ${{ secrets.NAVER_APIHUB_KEY }}
+          LEWORD_SEARCH_CALL_CEILING: '10'
           NAVER_APIHUB_KEY_POOL: ${{ secrets.NAVER_APIHUB_KEY_POOL }}
         run: node scripts/preemption-board-batch.js --in=daily-candidates.json --out=daily-board.json --targetPerTopic=50 --maxPerRun=100 --signals=daily-signals.json --withStructure --fetcher=direct
       - name: 검증 통과분만 발행 (0건이면 이전 보드 유지)
@@ -76,6 +78,7 @@ jobs:
           NAVER_CLIENT_SECRET: ${{ secrets.NAVER_CLIENT_SECRET }}
           NAVER_APIHUB_KEY_ID: ${{ secrets.NAVER_APIHUB_KEY_ID }}
           NAVER_APIHUB_KEY: ${{ secrets.NAVER_APIHUB_KEY }}
+          LEWORD_SEARCH_CALL_CEILING: '10'
           NAVER_APIHUB_KEY_POOL: ${{ secrets.NAVER_APIHUB_KEY_POOL }}
         run: node scripts/publish-preemption-board.js --in=daily-board.json --dest=site/spa/public/data/preemption-board.json --requireFreshRows --publicationMode=daily
       - name: 확정 탈락을 이전 추천에서도 내리기

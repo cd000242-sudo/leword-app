@@ -4,7 +4,10 @@
  *
  * 2026-10-11 사장님 "황금이 많아야 돼, 그래야 가치가 있어". 창고 표본 300개 실측으로 검색량 2천+ 에 황금 약 1,900개가 숨어 있었다.
  * 회차가 발행된 뒤(판을 늦추지 않게) 아직 안 잰 창고 후보의 블로그 문서 수를 재서 재고(14일)에 남긴다.
- * 다음 회차의 today-picks.js --inventory 가 재고의 황금을 먼저 꺼내 다시 잰다. 검색량 2천 미만은 표본에서 황금 0%라 안 잰다.
+ * 다음 회차의 today-picks.js --inventory 가 재고의 황금을 먼저 꺼내 다시 잰다.
+ *
+ * 2026-12-29: 2027-01-25 부터 네이버가 문서수를 200 에서 멈춘다. 그 전에 창고의 말(검색량 500+)을 모두 재 둬야
+ * 문서수 장부(scripts/doc-ledger.cjs)가 채워진다 — 워크플로가 --minVolume=500 으로 부른다. 그날부터는 장부에 있는 말만 재고로 옮기고 네이버를 부르지 않는다.
  *
  * 사용: node scripts/today-picks-sweep.js --warehouse=data/seed-db.json --inventory=.today-picks-inventory/inventory.json [--calls=2500] [--minVolume=2000]
  */
@@ -19,6 +22,8 @@ const { judgeAnswerCardKeyword, judgeEphemeralKeyword, listedNamesFromSeeds, isL
 const { getNaverBlogDocumentCount } = require('../src/utils/naver-blog-api');
 const { EnvironmentManager } = require('../src/utils/environment-manager');
 const { loadInventory, saveInventory, remember, sweepTargets } = require('./today-picks-inventory');
+const { ledgerCount, readLedger } = require('./lib/doc-ledger.cjs');
+const { searchLimitsApply } = require('./lib/naver-search-limits.cjs');
 
 const arg = (name, fallback = '') => { const hit = process.argv.find((a) => a.startsWith(`--${name}=`)); return hit ? hit.slice(name.length + 3) : fallback; };
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -38,20 +43,24 @@ async function main() {
   const nowMs = Date.now();
   const inv = loadInventory(inventoryPath);
   const before = inv.size;
-  const targets = sweepTargets(db.seeds || [], inv, { minVolume, limit: calls, nowMs, topicOf: topicOfSeed, guard });
+  const limited = searchLimitsApply(nowMs);
+  const ledger = limited ? readLedger() : {};
+  const seeds = limited ? (db.seeds || []).filter((s) => ledgerCount(ledger, s.keyword, nowMs)) : db.seeds || [];
+  const targets = sweepTargets(seeds, inv, { minVolume, limit: limited ? seeds.length : calls, nowMs, topicOf: topicOfSeed, guard });
   console.log(`창고 훑기 — 재고 ${before.toLocaleString('ko-KR')}개 · 이번에 잴 후보 ${targets.length.toLocaleString('ko-KR')}개(검색량 ${minVolume}+)`);
   let measured = 0; let golden = 0; let failed = 0;
   const started = Date.now();
   for (const s of targets) {
-    let dc = null;
-    try { dc = await getNaverBlogDocumentCount(s.keyword, { config: { clientId: cfg.naverClientId, clientSecret: cfg.naverClientSecret } }); } catch { dc = null; }
+    const onFile = limited ? ledgerCount(ledger, s.keyword, nowMs) : null;
+    let dc = onFile ? onFile.docs : null;
+    if (!limited) try { dc = await getNaverBlogDocumentCount(s.keyword, { config: { clientId: cfg.naverClientId, clientSecret: cfg.naverClientSecret } }); } catch { dc = null; }
     if (Number.isFinite(dc) && dc >= 0) {
       measured += 1;
-      remember(inv, s.keyword, { documentCount: dc, measuredAt: new Date().toISOString(), searchVolume: s.searchVolume, topic: topicOfSeed(s), source: String(s.source || '').split(':')[0] || null });
+      remember(inv, s.keyword, { documentCount: dc, measuredAt: onFile ? onFile.at : new Date().toISOString(), searchVolume: s.searchVolume, topic: topicOfSeed(s), source: String(s.source || '').split(':')[0] || null });
       if (dc > 0 && s.searchVolume / dc >= 1) golden += 1;
     } else failed += 1;
     if (failed >= 50 && failed > measured) { console.log('::warning::문서수 실측이 연달아 실패 — 일일 한도일 수 있어 멈춘다.'); break; }
-    await sleep(gapMs);
+    if (!limited) await sleep(gapMs);
   }
   const size = saveInventory(inventoryPath, inv, Date.now());
   const goldenTotal = [...inv.values()].filter((e) => e.documentCount > 0 && e.searchVolume / e.documentCount >= 1).length;

@@ -13,11 +13,13 @@
 
 const fs = require('fs');
 const path = require('path');
+const { countStillUsable } = require('./lib/doc-ledger.cjs');
 
 const INVENTORY_DAYS = 14;
 const DAY = 86400000;
 const flat = (value) => String(value || '').normalize('NFKC').replace(/\s+/g, '').toLowerCase();
-const fresh = (entry, nowMs) => entry && Number.isFinite(Date.parse(entry.measuredAt)) && nowMs - Date.parse(entry.measuredAt) < INVENTORY_DAYS * DAY;
+// 2027-01-25 부터 200 이상인 문서수는 다시 잴 수 없다 — 그때부터는 장부 기한(180일)까지 둔다.
+const fresh = (entry, nowMs) => Boolean(entry) && countStillUsable(entry.documentCount, entry.measuredAt, INVENTORY_DAYS * DAY, nowMs);
 
 /** 파일 내용(JSON) ↔ 재고 Map — 읽기 · 쓰기는 부르는 쪽 fs 로(테스트가 가짜 fs 를 쓴다). */
 function inventoryFromJson(raw) {

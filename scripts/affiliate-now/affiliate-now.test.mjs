@@ -3,12 +3,33 @@ import test from 'node:test';
 import { daysAgo, readPage } from './page.mjs';
 import { arrange, isWorthWriting, judgePage, likeness, pickCandidates, pickProduct, pickToOpen, pickToWatch, weigh } from './rules.mjs';
 import { daysUntilLunar, seasonOf, seasonsNow } from './season.mjs';
-import { ask, openPage, searchTrend } from './sources.mjs';
+import { ask, countPosts, openPage, searchTrend } from './sources.mjs';
 
 const at = (day) => Date.parse(`${day}T09:00:00+09:00`);
 const NOW = at('2026-12-24');
 const related = (keyword, volume, more = {}) => ({ keyword, volume, group: '주방용품', competition: '높음', adDepth: 10, adClicks: 100, ...more });
 const proven = (keyword, more = {}) => ({ keyword, word: null, volume: 5000, docs: 5000, price: 30_000, products: 40, seat: 'open', week: 4, small: null, season: null, up: null, sold: 500, category: 'a', ...more });
+
+test('from 2027-01-25 big counts come from the ledger with their day, and "200" is never a count', async () => {
+  const original = globalThis.fetch;
+  const asked = [];
+  globalThis.fetch = async (url) => { const word = decodeURIComponent(/query=([^&]*)/.exec(url)[1]); asked.push(word); return { status: 200, json: async () => ({ total: word === '작은 말' ? 150 : 200 }) }; };
+  try {
+    const rows = [related('가을 단풍', 900), related('작은 말', 800), related('모르는 말', 700)];
+    const options = { ledger: { 가을단풍: [5000, 20270120] }, now: at('2027-02-01') };
+    const counted = await countPosts({ hubId: 'a', hubKey: 'b', hubBase: 'https://hub' }, rows, options);
+    assert.deepEqual(counted.map(({ keyword, docs }) => [keyword, docs]), [['가을 단풍', 5000], ['작은 말', 150]]);
+    assert.equal(counted[0].docsAt, '2027-01-19T15:00:00.000Z');
+    assert.deepEqual(asked, ['작은 말', '모르는 말']);
+    const before = await countPosts({ hubId: 'a', hubKey: 'b', hubBase: 'https://hub' }, rows, { ...options, now: at('2027-01-20') });
+    assert.deepEqual(before.map(({ docs }) => docs), [200, 150, 200]);
+    const many = Array.from({ length: 400 }, (_, n) => related(`말${n}`, 1000 + n));
+    asked.length = 0;
+    await countPosts({ hubId: 'a', hubKey: 'b', hubBase: 'https://hub' }, many, options);
+    assert.equal(asked.length, 250);
+    assert.equal(asked[0], '말399');
+  } finally { globalThis.fetch = original; }
+});
 
 test('dates on the page become days, and an unknown date is never "today"', () => {
   assert.equal(daysAgo('어제', NOW), 1);

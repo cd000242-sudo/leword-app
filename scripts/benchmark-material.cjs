@@ -6,6 +6,7 @@
  * Nothing in this file throws for one missing page: a card is simply given less material.
  */
 const { suggestionsFor } = require('./enrich-benchmark-guides.js');
+const { searchLimitsApply } = require('./lib/naver-search-limits.cjs');
 
 const POST_CAP = 3;
 const POST_CHARS = 2000;
@@ -70,9 +71,12 @@ async function newsFor(queries, search) {
   return out.slice(0, NEWS_CAP);
 }
 
-/** The searches worth making: the terms the writing guide picked (real autocomplete terms), else the head of the keyword. */
-function newsQueries(card) {
-  const picked = (card.searchTargets || []).filter(Boolean).slice(0, 3);
+/**
+ * The searches worth making: the terms the writing guide picked (real autocomplete terms), else the head of the keyword.
+ * From 2027-01-25 all boards share 5,000 searches a day, so a card then gets its best term only.
+ */
+function newsQueries(card, now = Date.now()) {
+  const picked = (card.searchTargets || []).filter(Boolean).slice(0, searchLimitsApply(now) ? 1 : 3);
   return picked.length ? picked : [String(card.keyword || '').split(/\s+/).slice(0, 3).join(' ')].filter(Boolean);
 }
 

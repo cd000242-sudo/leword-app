@@ -23,6 +23,8 @@ COPY package.json package-lock.json tsconfig.json tsconfig.electron.json ./
 COPY src ./src
 COPY apps/api ./apps/api
 COPY apps/mobile/assets ./apps/mobile/assets
+# Real document counts from before 2027-01-25, when NAVER's total stops at 200 (src/utils/document-count-ledger.ts).
+COPY data/doc-ledger.json ./data/doc-ledger.json
 
 RUN find src apps/api/src -name '*.js' -delete
 

@@ -599,6 +599,7 @@ async function main() {
     if (typeof row.kinCount !== 'number' || row.kinMode !== 'date-views-v2') {
       try {
         const { naverApiFetch } = require('../src/utils/naver-api-hub');
+        const { isTotalCapped } = require('../src/utils/naver-search-limits');
         /*
          * sort=date(최신 질문) — 사장님 지시 2026-08-19 "제일 최신 질문을
          * 바탕으로 조회수 높은 순". API 는 조회수를 안 주므로 질문 페이지에서
@@ -614,7 +615,8 @@ async function main() {
         if (kinRes.ok) {
           const kinBody = await kinRes.json();
           const total = Number(kinBody && kinBody.total);
-          if (Number.isFinite(total)) row.kinCount = total;
+          // 2027-01-25 부터 200 은 '200 이상'이라 질문 수로 적지 않는다.
+          if (Number.isFinite(total)) row.kinCount = isTotalCapped(total) ? null : total;
           const items = Array.isArray(kinBody && kinBody.items) ? kinBody.items : [];
           const kwTokens = row.keyword.split(/\s+/).filter((t) => t.length >= 2);
           const compactKw = row.keyword.replace(/\s+/g, '');

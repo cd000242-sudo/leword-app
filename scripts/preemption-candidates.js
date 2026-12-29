@@ -166,7 +166,9 @@ async function main() {
   const { getNaverSearchAdKeywordSuggestions, getNaverSearchAdKeywordVolume, getNaverSearchAdBidPairs } = require('../src/utils/naver-searchad-api');
   const { selectSearchAdAccountFromEnv } = require('../src/utils/searchad-account-pool');
   const { getNaverAutocompleteKeywords } = require('../src/utils/naver-autocomplete');
-  const { getNaverBlogDocumentCount, takeRecentBlogTitles } = require('../src/utils/naver-blog-api');
+  const { getNaverBlogDocumentCount, isDocumentCountCapped, takeRecentBlogTitles } = require('../src/utils/naver-blog-api');
+  // 2027-01-25 부터 네이버가 '200 이상'이라고만 답한 말: 수는 모르지만 200 으로도 비율에 못 미치면 자리를 재지 않는다. 나머지는 SERP 가 자리로 판정한다.
+  const tooBigForVolume = (row) => isDocumentCountCapped(row.keyword) && (row.searchVolume || 0) / 200 < minRatio;
   const { analyzeDemandWithRecency } = require('../src/utils/keyword-demand-shape');
 
   const perTopic = Number(arg('perTopic')) || 10;
@@ -905,6 +907,7 @@ async function main() {
        */
       // 문서수 0 은 무경쟁이 아니라 측정 실패다(게이트와 같은 판단).
       if (documentCount === 0) continue;
+      if (documentCount === null && tooBigForVolume(row)) continue;
       if (documentCount !== null
         && (row.searchVolume || 0) / documentCount < minRatio) {
         continue;
@@ -1174,6 +1177,7 @@ async function main() {
         if (documentCount !== null && !Number.isFinite(documentCount)) documentCount = null;
         if (documentCount !== null && documentCount > maxDocumentCount) return;
         if (documentCount === 0) return;
+        if (documentCount === null && tooBigForVolume(seedRow)) return;
         if (documentCount !== null && (seedRow.searchVolume || 0) / documentCount < minRatio) return;
 
         const goldenRatio = documentCount !== null && (seedRow.searchVolume || 0) > documentCount;

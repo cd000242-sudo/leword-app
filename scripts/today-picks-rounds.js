@@ -1,4 +1,5 @@
 const { lastScheduledBefore, kstDay } = require('./board-round-done');
+const { countStillUsable } = require('./lib/doc-ledger.cjs');
 const ROUNDS = ['06:30', '13:30', '19:30'];
 const keys = ['morning', 'afternoon', 'evening'];
 const labels = ['오전', '오후', '저녁'];
@@ -14,8 +15,7 @@ function roundAt(now = Date.now()) {
 
 function cachedMeasurement(entry, now = Date.now()) {
   if (!entry || !Number.isFinite(entry.count) || entry.count < 0) return null;
-  const age = now - Date.parse(entry.measuredAt);
-  return Number.isFinite(age) && age >= 0 && age < 24 * 3600000 ? entry : null;
+  return countStillUsable(entry.count, entry.measuredAt, 24 * 3600000, now) ? entry : null;
 }
 
 /**

@@ -204,7 +204,7 @@ async function mapPool(list, n, fn) {
  */
 async function buildGolden({
   items, categoryOf, extract, seedsPerCategory = 5, measurePerCategory = 50, minVolume = MIN_VOLUME,
-  fetchRelated, fetchDocs, nowMs = Date.now(), previous = null, maxRelated = Infinity, log = () => {},
+  fetchRelated, fetchDocs, docsMeasuredAt = () => null, nowMs = Date.now(), previous = null, maxRelated = Infinity, log = () => {},
 }) {
   const stats = { relatedRequests: 0, docRequests: 0, relatedFailures: 0 };
   const seedsByCategory = pickSeeds(items, { categoryOf, extract, perCategory: seedsPerCategory });
@@ -231,7 +231,8 @@ async function buildGolden({
     categories[category] = {
       seeds: [...seeds],
       measured: measured.filter((m) => m.docs !== null).length,
-      keywords: goldenOf(measured, measuredAt),
+      // 2027-01-25 부터 큰 문서수는 장부의 수다 — 그 수를 잰 날을 같이 적는다.
+      keywords: goldenOf(measured, measuredAt).map((row) => { const at = docsMeasuredAt(row.keyword); return at ? { ...row, docsMeasuredAt: at } : row; }),
     };
   }
   const merged = mergeCategories(categories, previous, nowMs);
@@ -261,6 +262,7 @@ async function main() {
   const { extractCategoryPhrases } = require('../src/utils/need-keywords');
   const { getNaverSearchAdKeywordSuggestions } = require('../src/utils/naver-searchad-api');
   const { getNaverBlogDocumentCount } = require('../src/utils/naver-blog-api');
+  const { ledgerCount } = require('../src/utils/document-count-ledger');
 
   // 키는 앱 설정(EnvironmentManager)이 먼저, 없으면 환경 변수(CI). 값은 어디에도 찍지 않는다.
   let cfg = {};
@@ -289,6 +291,7 @@ async function main() {
     minVolume: MIN_VOLUME,
     fetchRelated: (seed) => getNaverSearchAdKeywordSuggestions(adConfig, seed, 200),
     fetchDocs: (keyword) => getNaverBlogDocumentCount(keyword, openApi.clientId ? { config: openApi } : {}),
+    docsMeasuredAt: (keyword) => ledgerCount(keyword)?.measuredAt ?? null,
     nowMs: Date.now(),
     previous: readJson(outPath),
     maxRelated,

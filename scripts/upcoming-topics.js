@@ -21,6 +21,7 @@ const fs = require('fs');
 const path = require('path');
 const { sportsEvents, scheduleEventsFromNews, buildWatchPrompt, validateWatch, upcomingCards, SPORTS_LEAGUES, SCHEDULE_QUERIES } = require('../src/utils/upcoming/upcoming-core');
 const { naverApiFetch } = require('../src/utils/naver-api-hub');
+const { fetchNewestItems } = require('../src/utils/naver-newest-items');
 const { EnvironmentManager } = require('../src/utils/environment-manager');
 const { getNaverBlogDocumentCount } = require('../src/utils/naver-blog-api');
 const { createDefaultAgentChain } = require('../src/utils/agent-cli/defaultChain');
@@ -63,13 +64,10 @@ async function fetchGames(nowMs, days) {
 function newsClient(cfg) {
   let calls = 0;
   const search = async (query, display = 20) => {
-    calls += 1;
     const url = `https://openapi.naver.com/v1/search/news.json?query=${encodeURIComponent(query)}&display=${display}&sort=date`;
+    const headers = { 'X-Naver-Client-Id': cfg.naverClientId, 'X-Naver-Client-Secret': cfg.naverClientSecret };
     try {
-      const res = await naverApiFetch(url, { headers: { 'X-Naver-Client-Id': cfg.naverClientId, 'X-Naver-Client-Secret': cfg.naverClientSecret } });
-      if (!res.ok) return [];
-      const data = await res.json();
-      return Array.isArray(data && data.items) ? data.items : [];
+      return (await fetchNewestItems(url, (page) => { calls += 1; return naverApiFetch(page, { headers }); })).items;
     } catch { return []; }
   };
   return { search, calls: () => calls };

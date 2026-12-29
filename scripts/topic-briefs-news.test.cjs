@@ -146,6 +146,22 @@ test('요청에는 인증 헤더를 그대로 실어 보낸다', async () => {
   assert.match(calls[0].url, /news\.json\?query=%EA%B1%B4%EA%B0%95%20%EB%89%B4%EC%8A%A4&display=50&sort=date$/);
 });
 
+test('2027-01-25 부터는 20개씩 세 쪽을 받아 기사 날짜 순으로 준다 · 앞 쪽이 막히면 더 부르지 않는다', async () => {
+  process.env.LEWORD_SEARCH_LIMITS_FROM = '2026-01-01T00:00:00+09:00';
+  try {
+    const page = (day) => res(200, { items: Array.from({ length: 20 }, (_, i) => ({ title: `${day}-${i}`, link: `l${day}-${i}`, pubDate: `${day} Dec 2026 09:00:00 +0900` })) });
+    const { fetcher, calls } = setup([page(10), page(28), page(20)]);
+    const items = await fetcher.newsItems('건강');
+    assert.deepEqual(calls.map(({ url }) => url.replace(/^.*&display/, 'display')), ['display=20&start=1&sort=sim', 'display=20&start=21&sort=sim', 'display=20&start=41&sort=sim']);
+    assert.equal(items.length, 50);
+    assert.deepEqual([items[0].title, items[20].title, items[40].title], ['28-0', '20-0', '10-0']);
+
+    const quota = setup([res(429, DAILY)]);
+    assert.deepEqual(await quota.fetcher.newsItems('건강'), []);
+    assert.equal(quota.calls.length, 1);
+  } finally { delete process.env.LEWORD_SEARCH_LIMITS_FROM; }
+});
+
 test('진단 문장 — 전부 한도면 상태와 본문, 전부 빈 응답이면 그렇게, 호출이 없으면 빈 글', async () => {
   const quota = setup([res(429, DAILY)]);
   await quota.fetcher.newsItems('건강');

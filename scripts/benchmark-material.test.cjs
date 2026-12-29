@@ -48,3 +48,9 @@ test('한 장의 재료 — 원문은 세 편까지, 본문을 못 읽으면 카
   assert.deepEqual(m.posts.map((p) => p.text), ['본문', '요약 2', '본문']);
   assert.deepEqual(m.suggestions, ['검색 하나', '검색 둘']);
 });
+
+test('from 2027-01-25 a card makes one news search, because all boards share 5,000 a day', () => {
+  const card = { keyword: '가 나 다 라', searchTargets: ['A', 'B', 'C'] };
+  assert.deepEqual(newsQueries(card, Date.parse('2027-01-24T23:59:00+09:00')), ['A', 'B', 'C']);
+  assert.deepEqual(newsQueries(card, Date.parse('2027-01-25T00:00:00+09:00')), ['A']);
+});

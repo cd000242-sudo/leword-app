@@ -16,6 +16,7 @@ const path = require('path');
 const { toFactCards, kstToday } = require('../src/utils/topic-briefs');
 const { buildKeywordBriefPrompt, validateKeywordBrief } = require('../src/utils/keyword-brief');
 const { naverApiFetch } = require('../src/utils/naver-api-hub');
+const { fetchNewestItems } = require('../src/utils/naver-newest-items');
 const { EnvironmentManager } = require('../src/utils/environment-manager');
 const { createDefaultAgentChain } = require('../src/utils/agent-cli/defaultChain');
 const { runWithAnyAgent } = require('../src/utils/agent-cli/runAny');
@@ -47,10 +48,8 @@ async function main() {
     if (!openApi.clientId) return [];
     const url = `https://openapi.naver.com/v1/search/news.json?query=${encodeURIComponent(keyword)}&display=20&sort=date`;
     try {
-      const res = await naverApiFetch(url, { headers: { 'X-Naver-Client-Id': openApi.clientId, 'X-Naver-Client-Secret': openApi.clientSecret } });
-      if (!res.ok) return [];
-      const data = await res.json().catch(() => null);
-      const cards = toFactCards((data && data.items) || [], topic || '');
+      const { items } = await fetchNewestItems(url, (page) => naverApiFetch(page, { headers: { 'X-Naver-Client-Id': openApi.clientId, 'X-Naver-Client-Secret': openApi.clientSecret } }));
+      const cards = toFactCards(items, topic || '');
       // 키워드 브리프는 오래된 카드도 배경으로 쓴다 — 최신순 10장
       return cards.sort((a, b) => b.publishedAt.localeCompare(a.publishedAt)).slice(0, 10);
     } catch { return []; }

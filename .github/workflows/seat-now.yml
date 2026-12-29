@@ -27,6 +27,7 @@ jobs:
           sparse-checkout: |
             scripts/affiliate-now
             scripts/seat-now
+            scripts/lib
       - uses: actions/setup-node@v4
         with:
           node-version: 20

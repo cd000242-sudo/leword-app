@@ -6,6 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { WEEK } from '../affiliate-now/rules.mjs';
+import limits from '../lib/naver-search-limits.cjs';
 import { ask, dailyVisitors, openPage, readKeys, wait } from '../affiliate-now/sources.mjs';
 import { aimedThisWeek, dropUnlisted, judgeSeat, listedKeywords, pickDue } from './rules.mjs';
 
@@ -17,7 +18,10 @@ const PAUSE = 2200;
 
 const readJson = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };
 
-/** The newest 100 posts that match. The open API first: the hub has a daily limit that the other boards need. null = no answer. */
+/**
+ * The newest 100 posts that match. The open API first: the hub has a daily limit that the other boards need. null = no answer.
+ * From 2027-01-25 only the 20 best matches can be asked for: "did anyone aim at it this week" came out the same for 59 of 60 searches.
+ */
 async function newestPosts(keys, keyword) {
   const query = `query=${encodeURIComponent(keyword)}&display=100&sort=date`;
   const roads = [
@@ -25,16 +29,22 @@ async function newestPosts(keys, keyword) {
     keys.hubId && [`${keys.hubBase}/search/v1/blog?${query}`, { 'X-NCP-APIGW-API-KEY-ID': keys.hubId, 'X-NCP-APIGW-API-KEY': keys.hubKey }],
   ].filter(Boolean);
   for (const [url, headers] of roads) {
-    const answer = await ask(url, { headers }, 12_000, 'json');
+    const answer = await ask(limits.withinSearchLimits(url), { headers }, 12_000, 'json');
     if (Array.isArray(answer?.items)) return answer.items;
   }
   return null;
 }
 
+/** From 2027-01-25 all boards share 5,000 searches a day. A page that needs one after that stays unmeasured until the next round. */
+const CALLS_AFTER_LIMITS = 20;
+let calls = 0;
+
 async function measure(keys, keyword, page, now) {
   const fresh = page.posts.filter(({ blog, age }) => blog && age !== null && age <= WEEK).map(({ blog }) => blog);
   const visitors = new Map(await Promise.all([...new Set(fresh)].slice(0, 8).map(async (blog) => [blog, await dailyVisitors(blog)])));
-  const items = fresh.length ? null : await newestPosts(keys, keyword);
+  const allowed = !limits.searchLimitsApply(now) || calls < CALLS_AFTER_LIMITS;
+  if (!fresh.length && allowed) calls += 1;
+  const items = fresh.length || !allowed ? null : await newestPosts(keys, keyword);
   return judgeSeat(page, visitors, items && aimedThisWeek(items, keyword, now));
 }
 

@@ -7,9 +7,12 @@ import { createHomefeedStore, writeFileAtomic } from '../src/main/homefeed/store
 import { normalizeHomefeedSettings } from '../src/utils/homefeed/settings';
 import { computeSpeedScoreboard } from '../src/utils/homefeed/speed';
 import { shortHash } from '../src/utils/homefeed/text';
+import { searchLimitsApply } from '../src/utils/naver-search-limits';
 import { HOMEFEED_COLLECTOR_VERSION, HOMEFEED_SCHEMA, type HomefeedSignalState } from '../src/utils/homefeed/types';
 
 const INTERVAL_MINUTES = 15;
+/** From 2027-01-25 every board shares 5,000 searches a day: this one then measures at most every four hours. */
+const REST_AFTER_LIMITS_MS = 4 * 3_600_000;
 
 function priorState(file: string): HomefeedSignalState | null {
   try {
@@ -23,6 +26,11 @@ function priorState(file: string): HomefeedSignalState | null {
 }
 
 async function run(boardFile: string, stateFile: string): Promise<void> {
+  if (searchLimitsApply() && fs.existsSync(boardFile)
+    && Date.now() - Date.parse(JSON.parse(fs.readFileSync(boardFile, 'utf8')).snapshotAt) < REST_AFTER_LIMITS_MS) {
+    console.log('네 시간 안에 잰 것이 있어 쉽니다(네이버 하루 5,000번을 다른 판과 나눠 씁니다).');
+    return;
+  }
   const tempRoot = path.resolve(os.tmpdir());
   const temp = fs.mkdtempSync(path.join(tempRoot, 'leword-homefeed-speed-'));
   try {

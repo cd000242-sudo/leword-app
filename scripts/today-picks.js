@@ -36,7 +36,7 @@ const { topicOfSeed } = require('../src/utils/seed-db');
 const { NAVER_BLOG_TOPICS } = require('../src/utils/naver-blog-topics');
 const { coverageForTopic } = require('../src/utils/blog-topic-coverage');
 const { judgeAnswerCardKeyword, judgeEphemeralKeyword, listedNamesFromSeeds, isListedName } = require('../src/utils/preemption-supply-guards');
-const { getNaverBlogDocumentCount } = require('../src/utils/naver-blog-api');
+const { getNaverBlogDocumentCount, isDocumentCountCapped } = require('../src/utils/naver-blog-api');
 const { getNaverSearchAdBidPairs, getNaverSearchAdKeywordSuggestions } = require('../src/utils/naver-searchad-api');
 const { expansionSeeds, relatedCandidates } = require('./today-picks-expand');
 const { inventoryFromJson, inventoryToJson, inventoryGoldenRows, remember } = require('./today-picks-inventory');
@@ -47,6 +47,7 @@ const { bidKey, moneyBidOf, orderGoldenByMoney } = require('../src/utils/money-k
 const { EnvironmentManager } = require('../src/utils/environment-manager');
 const { roundAt, cachedMeasurement, canPublish, describeChanges } = require('./today-picks-rounds');
 const { createTimeBudget } = require('./today-picks-budget');
+const { createDocMeasurer, worthKeeping } = require('./today-picks-measure');
 const { WINDOW_DAYS, normalizeKeyword, selectionHistory, updateHistory, candidatePools, priorGoldenRows, completeRound, blockedKeywords, archivedGoldenRows } = require('./today-picks-selection');
 // 니치 우선(2026-11-15 사장님 "대형키워드가 많네. 니치키워드를 기본으로") — 기준 숫자·등급 정의는 today-picks-niche.js.
 const { nicheBandFirst, selectNicheFirst, countFront, tierSummary, nichePolicy } = require('./today-picks-niche');
@@ -105,7 +106,7 @@ async function main() {
   let measurements = {};
   try { measurements = cachePath && fs.existsSync(cachePath) ? JSON.parse(fs.readFileSync(cachePath, 'utf8')) : {}; } catch { measurements = {}; }
   if (!measurements || typeof measurements !== 'object' || Array.isArray(measurements)) measurements = {};
-  measurements = Object.fromEntries(Object.entries(measurements).filter(([, entry]) => cachedMeasurement(entry)));
+  measurements = Object.fromEntries(Object.entries(measurements).filter(([, entry]) => worthKeeping(entry)));
   const flat = normalizeKeyword;
   // 재추천 표시 · 신규 우선은 어제 이전에 실린 말만 센다 — 오늘 앞 회차 말은 같은 날 이어 싣기라 재추천이 아니다
   // (2026-10-13 저녁 판: 재추천 262개가 전부 그날 아침 회차 말이었다)
@@ -240,25 +241,15 @@ async function main() {
     },
     topics: [],
   };
-  let calls = 0;
-  let successes = 0;
-  let reused = 0;
-  /** 문서수 한 건 — 24시간 안 실측(캐시 또는 행에 실린 실측)은 재사용, 아니면 오픈 API 로 잰다. */
+  /** 문서수 한 건 — 24시간 안 실측(캐시 또는 행에 실린 실측)은 재사용, 아니면 오픈 API 로 잰다(today-picks-measure.js). */
+  const docs = createDocMeasurer({
+    ask: async (keyword, forceFresh) => { try { return await getNaverBlogDocumentCount(keyword, { config: openApi, forceFresh }); } catch { return null; } },
+    isCapped: isDocumentCountCapped, memory: measurements, keyOf: flat, cacheOnly,
+  });
   const measureDocs = async (c, forceLive = false) => {
-    const key = flat(c.keyword);
-    const cached = !forceLive && (cachedMeasurement(measurements[key]) || cachedMeasurement({ count: c.documentCount, measuredAt: c.measuredAt }));
-    if (cached) { reused += 1; return { documentCount: cached.count, measuredAt: cached.measuredAt, cached: true }; }
-    // Recovery must never turn a quota failure into fabricated or expired measurements.
-    if (cacheOnly) return { documentCount: null, measuredAt: undefined, cached: true };
-    let documentCount = null;
-    try { documentCount = await getNaverBlogDocumentCount(c.keyword, { config: openApi, forceFresh: forceLive }); } catch { documentCount = null; }
-    calls += 1;
-    if (!(Number.isFinite(documentCount) && documentCount >= 0)) return { documentCount: null, measuredAt: undefined, cached: false };
-    successes += 1;
-    const measuredAt = new Date().toISOString();
-    measurements[key] = { count: documentCount, measuredAt };
-    if (inventoryPath && currentTopic) remember(inventory, c.keyword, { documentCount, measuredAt, searchVolume: c.searchVolume, topic: currentTopic, source: String(c.source || '').split(':')[0] || null });
-    return { documentCount, measuredAt, cached: false };
+    const answer = await docs.measure(c, forceLive);
+    if (answer.live && inventoryPath && currentTopic) remember(inventory, c.keyword, { documentCount: answer.documentCount, measuredAt: answer.measuredAt, searchVolume: c.searchVolume, topic: currentTopic, source: String(c.source || '').split(':')[0] || null });
+    return answer;
   };
   const toRow = (c, documentCount, measuredAt) => {
     const peak = seasonPeak(c, months);
@@ -298,7 +289,7 @@ async function main() {
     if (sameDayRows.length >= keep && (cacheOnly || countFront(sameDayRows,minRatio)>=keep)) {
       const rows=publishRows(chooseRows(sameDayRows,orderGoldenByMoney));
       result.topics.push({topic:t,candidates:rows.length,measured:rows.length,golden:rows.filter(row=>row.ratio>=minRatio).length,targetCount:keep,shortfall:0,...tierSummary(rows,keep,minRatio),rows});
-      reused+=rows.length;
+      docs.stats.reused+=rows.length;
       console.log(`  ${t} 유효한 ${rows.length}개 유지 — 부족한 주제만 추가 수집`);
       continue;
     }
@@ -410,7 +401,7 @@ async function main() {
     result.topics.push({ topic: t, candidates: cand.length, measured: golden.length + others.length, golden: goldenCount, priorGolden, expandedGolden: expanded, targetCount:keep, shortfall:keep-rows.length, ...tierSummary(rows,keep,minRatio), rows });
     const repeated = rows.filter((r) => r.freshness.status === 'repeated').length;
     const tiers = tierSummary(rows, keep, minRatio);
-    console.log(`  ${t.padEnd(8)} 선측정 황금 ${String(priorGolden).padStart(2)} · 후보 ${String(cand.length).padStart(3)} · 연관 확장 황금 ${String(expanded).padStart(2)} → 황금 ${String(goldenCount).padStart(2)} + 채움 ${String(rows.length - goldenCount).padStart(2)}  (니치 ${tiers.nicheCount} · 고볼륨 저경쟁 ${tiers.midCount} · 모자람 ${tiers.nicheShortfall} · 7일 신규 ${rows.length - repeated}/${rows.length} · 누적 호출 ${calls})`);
+    console.log(`  ${t.padEnd(8)} 선측정 황금 ${String(priorGolden).padStart(2)} · 후보 ${String(cand.length).padStart(3)} · 연관 확장 황금 ${String(expanded).padStart(2)} → 황금 ${String(goldenCount).padStart(2)} + 채움 ${String(rows.length - goldenCount).padStart(2)}  (니치 ${tiers.nicheCount} · 고볼륨 저경쟁 ${tiers.midCount} · 모자람 ${tiers.nicheShortfall} · 7일 신규 ${rows.length - repeated}/${rows.length} · 누적 호출 ${docs.stats.calls})`);
     // Keep partial work separate: a failed run never replaces a previously good public payload.
     fs.mkdirSync(path.dirname(outPath), { recursive: true });
     fs.writeFileSync(`${outPath}.partial`, JSON.stringify(result, null, 1), 'utf8');
@@ -420,9 +411,9 @@ async function main() {
     }
   }
   const previousScope=requestedTopics.length && carried ? {...carried,topics:(carried.topics||[]).filter(t=>requestedTopics.includes(t.topic))}:carried;
-  if (!canPublish(result, previousScope, calls, successes)) throw new Error('실측 실패 또는 주제 누락 — 직전 발행본을 유지합니다.');
+  if (!canPublish(result, previousScope, docs.stats.calls, docs.stats.successes)) throw new Error('실측 실패 또는 주제 누락 — 직전 발행본을 유지합니다.');
   result.changes = describeChanges(result, carried);
-  result.measurements = { requested: calls, reused, succeeded: successes };
+  result.measurements = { requested: docs.stats.calls, reused: docs.stats.reused, succeeded: docs.stats.successes, fromLedger: docs.stats.fromLedger, capped: docs.stats.capped, overLimit: docs.stats.overLimit };
   const selected = result.topics.flatMap(topic=>topic.rows);
   const repeatedCount = selected.filter(row=>row.freshness.status==='repeated').length;
   result.novelty = {windowDays:WINDOW_DAYS,newCount:selected.length-repeatedCount,repeatedCount,blockedYesterday:blocked.size,fresh};
@@ -438,7 +429,7 @@ async function main() {
   const total = result.topics.reduce((n, t) => n + t.rows.length, 0);
   const goldenTotal = result.topics.reduce((n, t) => n + t.golden, 0);
   if (budget.cutTopics() > 0) console.log(`시간 나눠 쓰기 — ${budget.cutTopics()}개 주제는 제 몫의 시간까지만 더 찾았다(목록은 모두 채움)`);
-  console.log(`끝 — 행 ${total} · 황금 비율 ${goldenTotal} · 채움 ${total - goldenTotal} · 오픈 API 호출 ${calls} → ${outPath}`);
+  console.log(`끝 — 행 ${total} · 황금 비율 ${goldenTotal} · 채움 ${total - goldenTotal} · 오픈 API 호출 ${docs.stats.calls} · 장부 ${docs.stats.fromLedger} · 200개 이상이라 수를 모름 ${docs.stats.capped} → ${outPath}`);
   process.exit(0);
 }
 

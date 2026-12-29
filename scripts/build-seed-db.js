@@ -320,16 +320,15 @@ async function main() {
   } else {
     console.log('■ 제목 머리말(뉴스 제목 → 작품·인물 이름 → hintKeywords)');
     const { naverApiFetch } = require('../src/utils/naver-api-hub');
+    const { fetchNewestItems } = require('../src/utils/naver-newest-items');
     const staticHeads = new Set(Object.values(SEED_HINTS).flat());
     const newsTitles = async (query) => {
       const url = `https://openapi.naver.com/v1/search/news.json?query=${encodeURIComponent(query)}&display=100&sort=date`;
       try {
-        const res = await naverApiFetch(url, {
+        const res = await fetchNewestItems(url, (page) => naverApiFetch(page, {
           headers: { 'X-Naver-Client-Id': openApi.clientId, 'X-Naver-Client-Secret': openApi.clientSecret },
-        });
-        if (!res.ok) return { titles: [], status: res.status };
-        const data = await res.json().catch(() => null);
-        return { titles: ((data && data.items) || []).map((item) => String(item.title || '')), status: 200 };
+        }));
+        return { titles: res.items.map((item) => String(item.title || '')), status: res.status };
       } catch (error) {
         return { titles: [], status: 0, message: String((error && error.message) || error).slice(0, 80) };
       }

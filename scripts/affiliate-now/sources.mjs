@@ -2,6 +2,8 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import ledgerTools from '../lib/doc-ledger.cjs';
+import limits from '../lib/naver-search-limits.cjs';
 import { readPage } from './page.mjs';
 
 export const wait = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -77,16 +79,26 @@ async function askSearch(keys, hubPath, openPath, init = {}) {
   return null;
 }
 
-/** How many blog posts exist for each search. Four at a time; a word that got no answer is left out, never counted as zero. */
-export async function countPosts(keys, rows) {
-  const queue = [...rows];
-  const counted = [];
+/** From 2027-01-25 NAVER answers 5,000 searches a day for all boards together; this one takes at most so many. */
+const CALLS_AFTER_LIMITS = 250;
+
+/**
+ * How many blog posts exist for each search. Four at a time; a word that got no answer is left out, never counted as zero.
+ * From 2027-01-25 NAVER says no more than "200": bigger counts come from the ledger with their day, and a word that is in neither is left out.
+ */
+export async function countPosts(keys, rows, { ledger = ledgerTools.readLedger(), now = Date.now() } = {}) {
+  const limited = limits.searchLimitsApply(now);
+  const known = rows.map((row) => [row, ledgerTools.ledgerCount(ledger, row.keyword, now)]);
+  const unknown = known.filter(([, count]) => !count).map(([row]) => row);
+  const queue = limited ? unknown.sort((a, b) => b.volume - a.volume).slice(0, CALLS_AFTER_LIMITS) : unknown;
+  const counted = known.filter(([, count]) => count).map(([row, { docs, at }]) => ({ ...row, docs, docsAt: at }));
   await Promise.all([1, 2, 3, 4].map(async () => {
     while (queue.length) {
       const row = queue.shift();
       const query = encodeURIComponent(row.keyword);
       const answer = await askSearch(keys, `/search/v1/blog?query=${query}&display=1`, `/v1/search/blog.json?query=${query}&display=1`);
-      if (Number.isFinite(Number(answer?.total))) counted.push({ ...row, docs: Number(answer.total) });
+      const total = Number(answer?.total);
+      if (Number.isFinite(total) && !limits.isTotalCapped(total, now)) counted.push({ ...row, docs: total });
       await wait(60);
     }
   }));

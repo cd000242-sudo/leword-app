@@ -1,0 +1,68 @@
+name: 문서수 장부 (2027-01-25 전까지 매일)
+
+# 네이버는 2027-01-25 16시부터 블로그 문서수를 200 에서 멈춘다. 그 전에 잰 진짜 문서수를 data/doc-ledger.json 에 모아 둔다.
+# 네이버를 부르지 않는다 — 추천키워드의 황금 재고(창고 훑기) · 제휴 글감이 센 것 · 사이트에 실린 판에서 가져온다.
+# 그날이 지나면 스크립트가 아무것도 고치지 않는다(장부가 200 으로 덮이지 않게).
+on:
+  schedule:
+    - cron: '17 18 * * *'
+    # 마지막 날 16시 직전에 한 번 더
+    - cron: '10 6 25 1 *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: doc-ledger
+  cancel-in-progress: false
+
+jobs:
+  ledger:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            scripts
+            data
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: 규칙 시험
+        run: node --test scripts/doc-ledger.test.cjs
+      - name: 황금 재고 가져오기
+        uses: actions/cache/restore@v4
+        with:
+          path: .today-picks-inventory
+          key: today-picks-inventory-none
+          restore-keys: today-picks-inventory-
+      - name: 제휴 글감이 센 것 가져오기
+        uses: actions/cache/restore@v4
+        with:
+          path: .doc-measured
+          key: doc-measured-none
+          restore-keys: doc-measured-
+      - name: 사이트에 실린 판 가져오기
+        uses: actions/checkout@v4
+        with:
+          repository: cd000242-sudo/naver
+          ssh-key: ${{ secrets.SITE_REPO_SSH_KEY }}
+          path: site
+          sparse-checkout: spa/public/data
+      - name: 장부에 더하기
+        run: node scripts/doc-ledger.cjs --inventory=.today-picks-inventory/inventory.json --measured=.doc-measured --site=site/spa/public/data
+      - name: 저장
+        run: |
+          git config user.name 'leword-bot'
+          git config user.email 'bot@leaderspro.kr'
+          git add data/doc-ledger.json
+          if git diff --cached --quiet; then echo '바뀐 것 없음.'; exit 0; fi
+          git commit -m "chore(ledger): 문서수 장부 $(TZ=Asia/Seoul date '+%Y-%m-%d')"
+          for attempt in 1 2 3 4 5; do
+            git pull --rebase origin main && git push origin HEAD:main && exit 0
+            sleep $((attempt * 5))
+          done
+          echo '::error::장부 저장 실패 — 내일 다시 더한다.'
+          exit 1

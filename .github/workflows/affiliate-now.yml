@@ -28,7 +28,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          sparse-checkout: scripts/affiliate-now
+          sparse-checkout: |
+            scripts/affiliate-now
+            scripts/lib
+            data
       - uses: actions/setup-node@v4
         with:
           node-version: 20
@@ -58,7 +61,16 @@ jobs:
           NAVER_CLIENT_SECRET: ${{ secrets.NAVER_CLIENT_SECRET }}
           NAVER_APIHUB_KEY_ID: ${{ secrets.NAVER_APIHUB_KEY_ID }}
           NAVER_APIHUB_KEY: ${{ secrets.NAVER_APIHUB_KEY }}
-        run: node scripts/affiliate-now/run.mjs --out=site/spa/public/data/affiliate-now.json
+        run: |
+          mkdir -p .doc-measured
+          node scripts/affiliate-now/run.mjs --out=site/spa/public/data/affiliate-now.json --measured=.doc-measured/affiliate-now.json
+      # 오늘 센 문서수 약 1,900개 — 네이버가 2027-01-25 에 200 에서 멈추기 전에 장부(doc-ledger.yml)가 가져간다.
+      - name: 센 문서수 남기기
+        if: steps.today.outputs.done != 'yes' && hashFiles('.doc-measured/affiliate-now.json') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: .doc-measured
+          key: doc-measured-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Publish only this file
         if: steps.today.outputs.done != 'yes'
         working-directory: site

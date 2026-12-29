@@ -54,10 +54,11 @@ async function measureDailyCandidates(candidates, providers, state = {}, now = D
       if (searchVolume === null || searchVolume <= 0) continue;
       const documentCount = await providers.documents(keyword);
       if (typeof documentCount !== 'number' || !Number.isFinite(documentCount) || documentCount <= 0) continue;
-      const documentCountMeasuredAt = new Date(now()).toISOString();
+      const measuredAt = new Date(now()).toISOString();
+      const documentCountMeasuredAt = providers.documentsMeasuredAt?.(keyword) ?? measuredAt;
       // Never carry stale SERP, grades or seasonal claims into a fresh candidate.
       rows.push({ keyword, topic: candidate.topic, searchVolume, documentCount,
-        measuredAt: documentCountMeasuredAt, searchVolumeMeasuredAt, documentCountMeasuredAt, seed: keyword,
+        measuredAt, searchVolumeMeasuredAt, documentCountMeasuredAt, seed: keyword,
         seedKind: candidate.seedKind || 'daily-recheck', currentSource: candidate.currentSource || null,
         cpc: volumeRow.monthlyAveCpc ?? null, adCompetition: volumeRow.competition ?? null,
         adCtrPc: volumeRow.monthlyAvePcCtr ?? null, adCtrMobile: volumeRow.monthlyAveMobileCtr ?? null,
@@ -116,10 +117,13 @@ async function main() {
   const openApi = { clientId: config.naverClientId, clientSecret: config.naverClientSecret };
   const { getNaverSearchAdKeywordVolume } = require('../src/utils/naver-searchad-api');
   const { getNaverBlogDocumentCount } = require('../src/utils/naver-blog-api');
+  const { ledgerCount } = require('../src/utils/document-count-ledger');
   const result = await measureDailyCandidates(candidates, {
     minVolume: require('../src/utils/preemption-gate').DEFAULT_PREEMPTION_THRESHOLDS.minSearchVolume,
     volume: keyword => getNaverSearchAdKeywordVolume(searchAd, [keyword], { forceFresh: true }),
     documents: keyword => getNaverBlogDocumentCount(keyword, { config: openApi, forceFresh: true }),
+    // 2027-01-25 부터 큰 말의 문서수는 장부에서 온다 — 오늘 잰 것으로 적지 않는다.
+    documentsMeasuredAt: keyword => ledgerCount(keyword)?.measuredAt ?? null,
   }, state);
   fs.writeFileSync(stateFile, JSON.stringify(result.attempts, null, 2));
   fs.writeFileSync(arg('out', 'daily-candidates.json'), JSON.stringify(result.rows, null, 2));

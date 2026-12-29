@@ -36,9 +36,9 @@ async function openAll(rows, now) {
 }
 
 /** Only what the page needs. No blog address and no title of anyone's post leaves this function. */
-function toPublic({ keyword, volume, docs, category, season, seat, seats, week, small, price, product, sold, up }) {
+function toPublic({ keyword, volume, docs, docsAt, category, season, seat, seats, week, small, price, product, sold, up }) {
   return {
-    keyword, volume, docs, category, season, seat, week, up, price, sold,
+    keyword, volume, docs, ...(docsAt ? { docsAt } : {}), category, season, seat, week, up, price, sold,
     small: small ? { age: small.age, visitors: small.visitors } : null,
     seats: seats.slice(0, 12).map(({ kind, age }) => ({ kind, age })),
     product: product ? { name: product.name, price: product.price, reviews: product.reviews, sold: product.sold, image: product.image, url: product.url } : null,
@@ -60,6 +60,8 @@ async function main() {
   const related = await relatedSearches(keys, groups);
   const candidates = pickCandidates(related.rows, words, { now });
   const counted = await countPosts(keys, pickToCount(candidates, Number(option('per-group', 130))));
+  // Every count of today goes into the ledger of real counts (scripts/doc-ledger.cjs) until NAVER stops at 200.
+  if (option('measured', '')) fs.writeFileSync(option('measured', ''), JSON.stringify(Object.fromEntries(counted.map(({ keyword, docs, docsAt }) => [keyword, [docs, docsAt ?? new Date(now).toISOString()]]))));
   say(`searches ${related.rows.length} (calls ${related.calls}, failed ${related.failed}) -> buyable ${candidates.length} -> counted ${counted.length}`);
 
   const watch = pickToWatch(counted, Number(option('watch', 500)));

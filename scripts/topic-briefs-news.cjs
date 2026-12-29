@@ -14,9 +14,12 @@
  *  - 요청 헤더(키·시크릿)는 기록에 절대 싣지 않는다. 본문에 같은 값이 비치면 가린다.
  */
 
+const { SEARCH_MAX_DISPLAY, newestFirst, newestItemUrls } = require('./lib/naver-search-limits.cjs');
+
 const NEWS_URL = 'https://openapi.naver.com/v1/search/news.json';
 const RETRY_DELAYS_MS = [1500, 4000];
 const REPEAT_BLOCK = 5;
+const WANTED = 50;
 const SAMPLE_LIMIT = 3;
 const SNIPPET_MAX = 240;
 const SAFE_HEADER = /^(retry-after|x-ratelimit-[\w-]+|x-rate-limit-[\w-]+|x-ncp-[\w-]+)$/i;
@@ -91,10 +94,22 @@ function createNewsFetcher({ fetchFn, headers, sleep, log }) {
     return { items: data.items };
   }
 
+  /** 최신 기사 50개. 2027-01-25 부터는 최신순이 없어 20개씩 세 쪽을 받아 기사 날짜로 줄을 세운다. */
   async function newsItems(query) {
+    const pages = newestItemUrls(`${NEWS_URL}?query=${encodeURIComponent(query)}&display=${WANTED}&sort=date`);
+    if (pages.length === 1) return newsPage(query, pages[0]);
+    const found = new Map();
+    for (const url of pages) {
+      const items = await newsPage(query, url);
+      for (const item of items) found.set(item.link || item.originallink || item.title, item);
+      if (items.length < SEARCH_MAX_DISPLAY) break;
+    }
+    return newestFirst([...found.values()]).slice(0, WANTED);
+  }
+
+  async function newsPage(query, url) {
     if (blocked) { stats.skipped += 1; return []; }
     stats.calls += 1;
-    const url = `${NEWS_URL}?query=${encodeURIComponent(query)}&display=50&sort=date`;
     const total = RETRY_DELAYS_MS.length + 1;
     let failure = null;
     for (let n = 0; n < total; n += 1) {

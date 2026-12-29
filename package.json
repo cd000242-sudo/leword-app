@@ -170,7 +170,10 @@
       "scripts/affiliate-ai-titles.js",
       "scripts/affiliate-recommendation.mjs",
       "scripts/affiliate-enrich.js",
-      "scripts/shopping-insight.mjs"
+      "scripts/shopping-insight.mjs",
+      "scripts/lib/naver-search-limits.cjs",
+      "scripts/lib/doc-ledger.cjs",
+      "data/doc-ledger.json"
     ],
     "extraResources": [
       {

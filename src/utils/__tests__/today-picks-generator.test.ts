@@ -31,6 +31,7 @@ function harness(documentCount: number | null, cache: Record<string, unknown> = 
     if (id === 'path') return path;
     if (id.includes('load-project-env')) return { loadProjectEnv: () => {} };
     if (id.includes('today-picks-rounds')) return rounds;
+    if (id.includes('today-picks-measure')) return require('../../../scripts/today-picks-measure');
     if (id.includes('today-picks-budget')) return require('../../../scripts/today-picks-budget');
     if (id.includes('today-picks-selection')) return require('../../../scripts/today-picks-selection');
     if (id.includes('today-picks-expand')) return require('../../../scripts/today-picks-expand');

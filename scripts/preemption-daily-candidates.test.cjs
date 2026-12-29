@@ -38,6 +38,12 @@ test('fresh candidate contains only new metrics, never old SERP or old seasonal 
   assert.equal(result.rows[0].timing,undefined);
   assert.equal(source.measuredAt,'2026-09-01T00:00:00Z');
 });
+test('a count that comes from the ledger keeps the day it was measured', async () => {
+  const result = await measureDailyCandidates([old(1)],{volume:async()=>[{keyword:'기존키워드1',pcSearchVolume:100,mobileSearchVolume:50}],documents:async()=>700,
+    documentsMeasuredAt:()=>'2026-09-20T00:00:00.000Z'},{},()=>now);
+  assert.equal(result.rows[0].documentCountMeasuredAt,'2026-09-20T00:00:00.000Z');
+  assert.equal(result.rows[0].measuredAt,new Date(now).toISOString());
+});
 test('confirmed insufficient demand is recorded even when no SERP candidate survives', async () => {
   const result = await measureDailyCandidates([old(1)],{minVolume:500,
     volume:async()=>[{keyword:'기존키워드1',pcSearchVolume:0,mobileSearchVolume:0}],
