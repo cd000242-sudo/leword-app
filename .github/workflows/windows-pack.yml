@@ -1,0 +1,25 @@
+name: Windows Pack
+# Checks only, with the Node version that the mobile commands need. Nothing is built for release or published from here.
+on:
+  push:
+    branches: ['codex/pack-windows-*']
+permissions:
+  contents: read
+env:
+  PUPPETEER_SKIP_DOWNLOAD: 'true'
+jobs:
+  checks:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: '7c9d99f004443a66c312c9e6166003f6a6a30eef', persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Install
+        run: for a in 1 2 3; do npm ci && npm --prefix apps/mobile ci && exit 0; sleep 20; done; exit 1
+      - name: Mobile export
+        run: npm run mobile:export:android
+      - name: Verify mobile
+        run: npm run verify:mobile
