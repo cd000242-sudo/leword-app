@@ -155,6 +155,10 @@ jobs:
             echo "npm ci 실패 또는 10분 초과 — 재시도 $i/3"
           done
           exit 1
+      - name: 네이버 검색 하루 합계 읽기
+        uses: ./.github/actions/naver-search-day
+        with:
+          mode: start
 
       - name: 씨앗 창고 갱신
         continue-on-error: true
@@ -174,6 +178,11 @@ jobs:
           # 스크립트가 "그대로 씁니다" 하고 끝나 버려서 볼 것이 없다.
           FORCE_REBUILD: ${{ github.event.inputs.seedsOnly == 'true' }}
         run: node scripts/build-seed-db.js $([ "$FORCE_REBUILD" = 'true' ] && echo --force)
+      - name: 네이버 검색 횟수 남기기
+        if: always()
+        uses: ./.github/actions/naver-search-day
+        with:
+          mode: end
 
       - name: 씨앗 창고 넘기기
         if: always()
@@ -279,6 +288,10 @@ jobs:
       - name: 경제 벤치마크 발굴 출처 받기
         continue-on-error: true
         run: curl --fail --silent --show-error --max-time 30 https://leaderspro.kr/data/homefeed-benchmarks.json --output current-benchmarks.json
+      - name: 네이버 검색 하루 합계 읽기
+        uses: ./.github/actions/naver-search-day
+        with:
+          mode: start
 
       - name: 후보 발굴
         env:
@@ -366,6 +379,11 @@ jobs:
             --currentBriefs=current-briefs.json \
             --currentBenchmarks=current-benchmarks.json \
             --signals=signals.json
+      - name: 네이버 검색 횟수 남기기
+        if: always()
+        uses: ./.github/actions/naver-search-day
+        with:
+          mode: end
 
       - name: 샤드 결과 넘기기
         if: always()
@@ -396,6 +414,7 @@ jobs:
     # 최초 관측 장부를 이 레포에 되돌려 커밋하기 위해 필요하다(아래 마지막 스텝).
     permissions:
       contents: write
+      actions: read # the day's search count is read from artifact names
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -456,6 +475,10 @@ jobs:
           repository: cd000242-sudo/naver
           ssh-key: ${{ secrets.SITE_REPO_SSH_KEY }}
           path: quota-peers
+      - name: 네이버 검색 하루 합계 읽기
+        uses: ./.github/actions/naver-search-day
+        with:
+          mode: start
 
       # 2026-12-24: 유료 계정이 닫혀(401) 검색 화면을 직접 연다 — 아래 --fetcher=direct, 유료 호출 0.
       # 장부·상한 값은 남겨 둔다: 이웃 레인이 이 장부를 읽고, 되돌릴 때 상한이 그대로 살아 있어야 한다.
@@ -612,6 +635,11 @@ jobs:
           NAVER_APIHUB_KEY_POOL: ${{ secrets.NAVER_APIHUB_KEY_POOL }}
         run: |
           node scripts/enrich-board-briefs.js --in=board.json --out=board.json --maxAi=80
+      - name: 네이버 검색 횟수 남기기
+        if: always()
+        uses: ./.github/actions/naver-search-day
+        with:
+          mode: end
 
       # 원장을 아티팩트로 남긴다.
       #

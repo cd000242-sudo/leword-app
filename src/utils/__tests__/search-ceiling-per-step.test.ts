@@ -21,7 +21,7 @@ const ROUNDS: Record<string, number> = {
   'preemption-board.yml': 1, 'preemption-daily.yml': 1, 'topic-briefs.yml': 3, 'upcoming-topics.yml': 2,
   'homefeed-speed.yml': 6, // publish-homefeed-speed.ts rests four hours between rounds from that day on
   'homefeed-guides.yml': 24, // follows the hourly benchmark round; one news search per card, 26 cards
-  'keyword-enrich.yml': 1, 'agent-worker.yml': 1,
+  'keyword-enrich.yml': 18, 'agent-worker.yml': 1,
 };
 /** build-seed-db.js --maxAgeDays=1: the first step of today-picks really searches in one round of the three. */
 const ONCE_A_DAY = 'today-picks.yml';
@@ -59,13 +59,26 @@ describe('5,000 searches a day, shared', () => {
     expect(total).toBeLessThanOrEqual(DAILY_LIMIT - SITE_SHARE - OWNER_SHARE);
   });
 
+  it('every job that holds the key reads the day before its first search and leaves its count after the last', () => {
+    for (const name of withKey) {
+      const jobs = read(name).split('\njobs:\n')[1].split(/^(?= {2}[\w-]+:\n)/m).filter((job) => job.includes('NAVER_APIHUB_KEY: '));
+      for (const job of jobs) {
+        const at = (mode: string) => job.search(new RegExp(`uses: \\./\\.github/actions/naver-search-day\\n\\s+with:\\n\\s+mode: ${mode}\\n`));
+        expect(at('start'), name).toBeGreaterThan(0);
+        expect(at('start'), name).toBeLessThan(job.indexOf('NAVER_APIHUB_KEY: '));
+        expect(at('end'), name).toBeGreaterThan(job.lastIndexOf('NAVER_APIHUB_KEY: '));
+      }
+    }
+    for (const name of ['affiliate-now.yml', 'seat-now.yml']) expect(read(name), name).toMatch(/sparse-checkout: \|\n +\.github\n/);
+  });
+
   it('today-picks stops asking before its own ceiling cuts it off', () => {
     const live = Number(/LIVE_CALLS_AFTER_LIMITS = (\d+)/.exec(script('today-picks-measure.js'))![1]);
     expect(live).toBeLessThan(shares('today-picks.yml')[1]);
   });
 
   it('jobs that check out only a part of the repository get the shared rules too', () => {
-    for (const name of ['affiliate-now.yml', 'seat-now.yml']) expect(read(name), name).toMatch(/sparse-checkout: \|\n(?: +[\w/-]+\n)*? +scripts\/lib\n/);
+    for (const name of ['affiliate-now.yml', 'seat-now.yml']) expect(read(name), name).toMatch(/sparse-checkout: \|\n(?: +[\w./-]+\n)*? +scripts\/lib\n/);
     expect(read('affiliate-now.yml')).toMatch(/scripts\/lib\n\s+data\n/);
   });
 });

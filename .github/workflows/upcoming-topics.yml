@@ -13,6 +13,7 @@ on:
 
 permissions:
   contents: read
+  actions: read # the day's search count is read from artifact names
 
 concurrency:
   group: upcoming-topics
@@ -44,6 +45,10 @@ jobs:
           repository: cd000242-sudo/naver
           ssh-key: ${{ secrets.SITE_REPO_SSH_KEY }}
           path: site
+      - name: 네이버 검색 하루 합계 읽기
+        uses: ./.github/actions/naver-search-day
+        with:
+          mode: start
       - name: 미리 써 둘 소재 판 만들기
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
@@ -63,6 +68,11 @@ jobs:
           --concurrency=4
           --budget-min=20
           --titles=12
+      - name: 네이버 검색 횟수 남기기
+        if: always()
+        uses: ./.github/actions/naver-search-day
+        with:
+          mode: end
       - name: Publish only the upcoming topics board
         working-directory: site
         run: |

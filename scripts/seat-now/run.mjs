@@ -6,6 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { WEEK } from '../affiliate-now/rules.mjs';
+import count from '../lib/naver-search-count.cjs';
 import limits from '../lib/naver-search-limits.cjs';
 import { ask, dailyVisitors, openPage, readKeys, wait } from '../affiliate-now/sources.mjs';
 import { aimedThisWeek, dropUnlisted, judgeSeat, listedKeywords, pickDue } from './rules.mjs';
@@ -29,6 +30,7 @@ async function newestPosts(keys, keyword) {
     keys.hubId && [`${keys.hubBase}/search/v1/blog?${query}`, { 'X-NCP-APIGW-API-KEY-ID': keys.hubId, 'X-NCP-APIGW-API-KEY': keys.hubKey }],
   ].filter(Boolean);
   for (const [url, headers] of limits.searchLimitsApply() ? roads.slice(-1) : roads) {
+    if (!count.takeSearch()) return null;
     const answer = await ask(limits.withinSearchLimits(url), { headers }, 12_000, 'json');
     if (Array.isArray(answer?.items)) return answer.items;
   }

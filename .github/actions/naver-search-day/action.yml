@@ -1,0 +1,22 @@
+name: 네이버 검색 하루 합계
+description: 같은 열쇠를 쓰는 자동 작업들이 오늘 부른 검색 횟수를 함께 센다. start 는 남은 몫을 읽고, end 는 이번에 부른 횟수를 남긴다.
+inputs:
+  mode:
+    description: start 또는 end
+    required: true
+runs:
+  using: composite
+  steps:
+    - id: day
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        JOB_INDEX: ${{ strategy.job-index }}
+      run: node scripts/lib/naver-search-day.cjs ${{ inputs.mode }}
+    - if: inputs.mode == 'end' && steps.day.outputs.made > 0
+      uses: actions/upload-artifact@v4
+      continue-on-error: true
+      with:
+        name: ${{ steps.day.outputs.name }}
+        path: ${{ steps.day.outputs.file }}
+        retention-days: 1

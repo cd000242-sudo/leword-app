@@ -61,6 +61,10 @@ jobs:
           repository: cd000242-sudo/naver
           ssh-key: ${{ secrets.SITE_REPO_SSH_KEY }}
           path: site
+      - name: 네이버 검색 하루 합계 읽기
+        uses: ./.github/actions/naver-search-day
+        with:
+          mode: start
 
       - name: 회차 보강 (published board 재보강)
         if: ${{ inputs.mode == 'enrich' }}
@@ -89,6 +93,11 @@ jobs:
           # 재변환(publish) 없이 그대로 되쓴다. 발행 변환기를 다시 태우면 raw/공개
           # 형식 차이(serp.sections vs serpSections)로 데이터가 망가진다.
           node scripts/enrich-board.js --in=site/spa/public/data/preemption-board.json --out=enriched.json --maxAi=60
+      - name: 네이버 검색 횟수 남기기
+        if: always()
+        uses: ./.github/actions/naver-search-day
+        with:
+          mode: end
 
       - name: 보강본 커밋 (enrich)
         if: ${{ inputs.mode == 'enrich' }}

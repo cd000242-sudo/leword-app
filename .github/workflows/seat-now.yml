@@ -12,6 +12,7 @@ on:
 
 permissions:
   contents: read
+  actions: read # the day's search count is read from artifact names
 
 concurrency:
   group: seat-now
@@ -25,6 +26,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           sparse-checkout: |
+            .github
             scripts/affiliate-now
             scripts/seat-now
             scripts/lib
@@ -40,6 +42,10 @@ jobs:
           ssh-key: ${{ secrets.SITE_REPO_SSH_KEY }}
           path: site
           sparse-checkout: spa/public/data
+      - name: 네이버 검색 하루 합계 읽기
+        uses: ./.github/actions/naver-search-day
+        with:
+          mode: start
       - name: 첫 화면을 열어 새 글이 올라가 있는지 보기
         env:
           NAVER_CLIENT_ID: ${{ secrets.NAVER_CLIENT_ID }}
@@ -47,6 +53,11 @@ jobs:
           NAVER_APIHUB_KEY_ID: ${{ secrets.NAVER_APIHUB_KEY_ID }}
           NAVER_APIHUB_KEY: ${{ secrets.NAVER_APIHUB_KEY }}
         run: node scripts/seat-now/run.mjs --data=site/spa/public/data --open=200 --minutes=16
+      - name: 네이버 검색 횟수 남기기
+        if: always()
+        uses: ./.github/actions/naver-search-day
+        with:
+          mode: end
       - name: AI 브리핑이 인용한 글의 날짜 읽기
         if: always()
         run: node scripts/seat-now/cited.mjs --data=site/spa/public/data --minutes=10

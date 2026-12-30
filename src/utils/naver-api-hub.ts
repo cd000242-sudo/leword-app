@@ -13,6 +13,7 @@
  */
 
 import { EnvironmentManager } from './environment-manager';
+import { takeSearch } from './naver-search-count';
 import { searchCallAllowed, withinSearchLimits } from './naver-search-limits';
 import {
   ApiHubKey,
@@ -128,6 +129,12 @@ function logKeySwitch(keys: ApiHubKey[], spentIndex: number): void {
   console.warn(`[API-HUB] ${spentIndex + 1}번 키 오늘 한도 끝 → ${later[0].index + 1}번 키로 전환 (남은 키 ${later.length}개)`);
 }
 
+/** The key a request will leave with: the first usable HUB key, or the developer-center key in the headers. */
+function keyInUse(keys: ApiHubKey[], hubUrl: string | null, headers: Record<string, string> = {}): string {
+  const hub = hubUrl ? keys.find((item) => isApiHubKeyUsable(item))?.keyId : undefined;
+  return hub || headers['X-Naver-Client-Id'] || '';
+}
+
 /**
  * fetch 드롭인 대체. HUB 키가 설정돼 있으면 URL·헤더를 변환해 호출한다.
  *  - 일별 한도 429(본문에 일별 사용량 한도): 그 키를 다음 한국 자정까지 막고 다음 키로 같은 요청을 다시 보낸다.
@@ -147,6 +154,9 @@ export async function naverApiFetch(
   }
   const keys = hubBrokenThisSession ? [] : getApiHubKeys();
   const hubUrl = keys.length > 0 ? mapLegacyUrlToHub(url, getApiHubBase()) : null;
+  if (!takeSearch(url, keyInUse(keys, hubUrl, init.headers))) {
+    return new Response(JSON.stringify({ errorMessage: '오늘 네이버 검색 일별 사용량 한도에 가까워 내일까지 멈춥니다.', errorCode: '010' }), { status: 429 });
+  }
   if (!hubUrl) {
     return fetch(url, init as RequestInit);
   }
@@ -199,8 +209,10 @@ export function transformNaverRequest(
 ): { url: string; headers: Record<string, string> } {
   const url = withinSearchLimits(requestedUrl);
   const keys = hubBrokenThisSession ? [] : getApiHubKeys();
+  const hubUrl = keys.length > 0 ? mapLegacyUrlToHub(url, getApiHubBase()) : null;
+  // This road cannot answer 429 by itself, so past the day's stop it says so the way a spent key does.
+  if (!searchCallAllowed(url) || !takeSearch(url, keyInUse(keys, hubUrl, headers))) raiseApiHubQuotaExhausted(Math.max(1, keys.length));
   if (keys.length === 0) return { url, headers };
-  const hubUrl = mapLegacyUrlToHub(url, getApiHubBase());
   if (!hubUrl) return { url, headers };
   const usable = keys.find((item) => isApiHubKeyUsable(item));
   if (usable) return { url: hubUrl, headers: swapAuthHeaders(headers, usable) };

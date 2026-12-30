@@ -19,6 +19,7 @@ on:
 
 permissions:
   contents: read
+  actions: read # the day's search count is read from artifact names
 
 concurrency:
   group: keyword-enrich
@@ -52,6 +53,10 @@ jobs:
           repository: cd000242-sudo/naver
           ssh-key: ${{ secrets.SITE_REPO_SSH_KEY }}
           path: site
+      - name: 네이버 검색 하루 합계 읽기
+        uses: ./.github/actions/naver-search-day
+        with:
+          mode: start
       - name: 검색어 덧붙이기
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
@@ -59,7 +64,7 @@ jobs:
           NAVER_CLIENT_SECRET: ${{ secrets.NAVER_CLIENT_SECRET }}
           NAVER_APIHUB_KEY_ID: ${{ secrets.NAVER_APIHUB_KEY_ID }}
           NAVER_APIHUB_KEY: ${{ secrets.NAVER_APIHUB_KEY }}
-          LEWORD_SEARCH_CALL_CEILING: '60'
+          LEWORD_SEARCH_CALL_CEILING: '1' # only DataLab uses this key here (14 to 18 rounds a day, 0 searches measured)
           NAVER_APIHUB_KEY_POOL: ${{ secrets.NAVER_APIHUB_KEY_POOL }}
           LEWORD_WORKER_SERVER_KEY: ${{ secrets.LEWORD_WORKER_SERVER_KEY }}
         run: >-
@@ -77,6 +82,11 @@ jobs:
           --guide-max=${{ inputs.guide_max || '150' }}
           --concurrency=4
           --budget-min=35
+      - name: 네이버 검색 횟수 남기기
+        if: always()
+        uses: ./.github/actions/naver-search-day
+        with:
+          mode: end
       - name: Publish only the enrich store
         working-directory: site
         run: |

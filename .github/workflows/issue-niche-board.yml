@@ -155,6 +155,10 @@ jobs:
       # 구독 에이전트 CLI. API 키가 아니라 사장님 구독 토큰으로 돈다 — 건당 비용이 없다.
       - name: 구독 CLI 폴백 준비
         uses: ./.github/actions/setup-subscription-agents
+      - name: 네이버 검색 하루 합계 읽기
+        uses: ./.github/actions/naver-search-day
+        with:
+          mode: start
 
       - name: 실검 틈새 회차
         env:
@@ -381,6 +385,11 @@ jobs:
           # 체크포인트 저장이라 잘려도 부분본이 남는다. JSON 이 온전할 때만 발행본에 덮는다.
           node -e "JSON.parse(require('fs').readFileSync('issue-board-recarried.json','utf8'))" \
             && cp issue-board-recarried.json "$DEST"
+      - name: 네이버 검색 횟수 남기기
+        if: always()
+        uses: ./.github/actions/naver-search-day
+        with:
+          mode: end
 
       - name: 커밋·푸시
         working-directory: site

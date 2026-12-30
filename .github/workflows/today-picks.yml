@@ -133,6 +133,10 @@ jobs:
           path: .today-picks-inventory
           key: today-picks-inventory-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: today-picks-inventory-
+      - name: 네이버 검색 하루 합계 읽기
+        uses: ./.github/actions/naver-search-day
+        with:
+          mode: start
 
       # 창고가 안 바뀌면 뽑는 답도 안 바뀐다 — 매일 새로 긁는다(무료 호출 200여 회, BD 안 씀).
       # 실패해도 회차는 살린다: 레포에 있는 직전 창고로 계속 간다.
@@ -243,6 +247,11 @@ jobs:
           LEWORD_SEARCH_CALL_CEILING: '1'
           NAVER_APIHUB_KEY_POOL: ${{ secrets.NAVER_APIHUB_KEY_POOL }}
         run: node scripts/today-picks-sweep.js --warehouse=data/seed-db.json --inventory=.today-picks-inventory/inventory.json --calls=2500 --minVolume=500
+      - name: 네이버 검색 횟수 남기기
+        if: always()
+        uses: ./.github/actions/naver-search-day
+        with:
+          mode: end
 
       - name: 황금 재고 저장
         if: always()

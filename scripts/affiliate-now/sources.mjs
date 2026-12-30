@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import ledgerTools from '../lib/doc-ledger.cjs';
+import count from '../lib/naver-search-count.cjs';
 import limits from '../lib/naver-search-limits.cjs';
 import { readPage } from './page.mjs';
 
@@ -74,6 +75,7 @@ async function askSearch(keys, hubPath, openPath, init = {}, now = Date.now()) {
   ].filter(Boolean);
   const oneKey = hubPath.startsWith('/search/') && limits.searchLimitsApply(now);
   for (const [url, headers] of oneKey ? roads.slice(0, 1) : roads) {
+    if (hubPath.startsWith('/search/') && !count.takeSearch(now)) return null;
     const answer = await ask(url, { ...init, headers: { ...headers, ...init.headers } }, 12_000, 'json');
     if (answer) return answer;
   }

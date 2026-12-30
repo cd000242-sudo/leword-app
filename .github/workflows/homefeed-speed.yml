@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: read
+  actions: read # the day's search count is read from artifact names
 
 concurrency:
   group: homefeed-speed
@@ -30,6 +31,10 @@ jobs:
           ref: main
           ssh-key: ${{ secrets.SITE_REPO_SSH_KEY }}
           path: site
+      - name: 네이버 검색 하루 합계 읽기
+        uses: ./.github/actions/naver-search-day
+        with:
+          mode: start
       - name: Measure recent news and update observations
         env:
           NAVER_CLIENT_ID: ${{ secrets.NAVER_CLIENT_ID }}
@@ -42,6 +47,11 @@ jobs:
           node -r ts-node/register/transpile-only scripts/publish-homefeed-speed.ts
           site/spa/public/data/homefeed-speed.json
           site/data/homefeed-speed-observations.json
+      - name: 네이버 검색 횟수 남기기
+        if: always()
+        uses: ./.github/actions/naver-search-day
+        with:
+          mode: end
       - name: Publish speed snapshot
         working-directory: site
         run: |

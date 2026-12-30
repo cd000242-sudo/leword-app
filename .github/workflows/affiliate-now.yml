@@ -14,6 +14,7 @@ on:
 
 permissions:
   contents: read
+  actions: read # the day's search count is read from artifact names
 
 concurrency:
   group: affiliate-now
@@ -29,6 +30,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           sparse-checkout: |
+            .github
             scripts/affiliate-now
             scripts/lib
             data
@@ -51,6 +53,10 @@ jobs:
           built=$(node -p "try{new Date(Date.parse(JSON.parse(require('fs').readFileSync('site/spa/public/data/affiliate-now.json','utf8')).builtAt)+324e5).toISOString().slice(0,10)}catch{''}")
           today=$(TZ=Asia/Seoul date +%F)
           if [ "$built" = "$today" ]; then echo 'done=yes' >> "$GITHUB_OUTPUT"; fi
+      - name: 네이버 검색 하루 합계 읽기
+        uses: ./.github/actions/naver-search-day
+        with:
+          mode: start
       - name: 첫 화면을 열어 오늘 글감 고르기
         if: steps.today.outputs.done != 'yes'
         env:
@@ -64,6 +70,11 @@ jobs:
         run: |
           mkdir -p .doc-measured
           node scripts/affiliate-now/run.mjs --out=site/spa/public/data/affiliate-now.json --measured=.doc-measured/affiliate-now.json
+      - name: 네이버 검색 횟수 남기기
+        if: always()
+        uses: ./.github/actions/naver-search-day
+        with:
+          mode: end
       # 오늘 센 문서수 약 1,900개 — 네이버가 2027-01-25 에 200 에서 멈추기 전에 장부(doc-ledger.yml)가 가져간다.
       - name: 센 문서수 남기기
         if: steps.today.outputs.done != 'yes' && hashFiles('.doc-measured/affiliate-now.json') != ''

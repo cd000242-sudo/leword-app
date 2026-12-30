@@ -125,6 +125,10 @@ jobs:
           repository: cd000242-sudo/naver
           ssh-key: ${{ secrets.SITE_REPO_SSH_KEY }}
           path: site
+      - name: 네이버 검색 하루 합계 읽기
+        uses: ./.github/actions/naver-search-day
+        with:
+          mode: start
 
       - name: 글감 뽑기 (뉴스 실측 → 사실 카드 → 에이전트 → 검증 → 검색량 실측 → 자리 실측)
         env:
@@ -184,6 +188,11 @@ jobs:
           # --schedule: 어느 예약이 발동했는지. 이게 없으면 스크립트가 시계로 회차를 정하는데,
           # 자정을 넘겨 늦게 돈 저녁 예약이 다음 날 아침 회차를 잡아먹는다(실측 2026-09-11).
           node scripts/topic-briefs.js --out=topic-briefs.json --goal=60 --perField=4 --carry=site/spa/public/data/topic-briefs.json --serp="$SERP_MODE" --maxSerp="$MAX_SERP" --maxAltSerp=70 --skipIfSlotDone="$SKIP_IF_DONE" --schedule="${{ github.event.schedule }}"
+      - name: 네이버 검색 횟수 남기기
+        if: always()
+        uses: ./.github/actions/naver-search-day
+        with:
+          mode: end
 
       # 다른 정적 보드와 같은 폴더 — 화면(TopicBriefsBoard)이 /data/topic-briefs.json 을 읽는다.
       #

@@ -23,6 +23,8 @@ export const searchLimitsApply = (now: number = Date.now()): boolean => now >= l
 
 const SEARCH_URL = /^https:\/\/(?:openapi\.naver\.com\/v1\/search|[^/]+\/search\/v1)\/(\w+)(?:\.json)?(?:\?|$)/;
 
+export const isSearchUrl = (url: string): boolean => SEARCH_URL.test(url);
+
 const capParam = (url: string, name: string, max: number): string =>
   url.replace(new RegExp(`([?&]${name}=)(\\d+)`), (whole, head, value) => (Number(value) > max ? `${head}${max}` : whole));
 

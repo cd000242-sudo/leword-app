@@ -35,6 +35,7 @@ on:
 
 permissions:
   contents: read
+  actions: read # the day's search count is read from artifact names
 
 concurrency:
   group: homefeed-guides
@@ -144,6 +145,10 @@ jobs:
           repository: cd000242-sudo/naver
           ssh-key: ${{ secrets.SITE_REPO_SSH_KEY }}
           path: site
+      - name: 네이버 검색 하루 합계 읽기
+        uses: ./.github/actions/naver-search-day
+        with:
+          mode: start
       # 재료(원문 본문 · 기사 · 실제 검색어)를 먼저 모으고, 카드마다 각도 셋과 제목을 짓는다. 기사 검색 한도가 끝난 회차는 원문만으로 짓는다.
       - name: 소재별 각도와 홈판 제목 생성(창고만)
         env:
@@ -165,6 +170,11 @@ jobs:
           --concurrency=4
           --budget-min=40
           --summary=tmp/angle-run.json
+      - name: 네이버 검색 횟수 남기기
+        if: always()
+        uses: ./.github/actions/naver-search-day
+        with:
+          mode: end
       - name: Publish only the angle and title stores
         working-directory: site
         run: |

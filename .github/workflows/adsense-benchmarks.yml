@@ -10,6 +10,7 @@ on:
 
 permissions:
   contents: read
+  actions: read # the day's search count is read from artifact names
 
 concurrency:
   group: adsense-benchmarks
@@ -70,6 +71,10 @@ jobs:
           --board site/spa/public/data/adsense-benchmarks.json
           --cache site/data/adsense-measure-cache.json
           --max 110
+      - name: 네이버 검색 하루 합계 읽기
+        uses: ./.github/actions/naver-search-day
+        with:
+          mode: start
       # 지금 쓰면 트래픽이 오나(2026-10-20) — 대표 검색어의 데이터랩 주별 실측으로 판정(지금 오르는 중 · 곧 시즌 · 꾸준함 · 식는 중 · 피크 지남).
       # 데이터랩 하루 한도 때문에 회차당 검색어 200 = 데이터랩 40호출(5개씩 묶음, 하루 8회=320호출 — 다른 작업과 1,000 한도 공유) · 3일 기억. 실패해도 판은 그대로 나간다.
       - name: Judge demand now
@@ -85,6 +90,11 @@ jobs:
           --board site/spa/public/data/adsense-benchmarks.json
           --cache site/data/adsense-trend-cache.json
           --max 200
+      - name: 네이버 검색 횟수 남기기
+        if: always()
+        uses: ./.github/actions/naver-search-day
+        with:
+          mode: end
       # 회차당 20장(사장님 결정 2026-10-07: 홈판 40 → 20, 줄인 만큼 애드센스 20). 실측 대표 검색어가 있는 카드만.
       - name: 소재별 검색용 제목 20개 생성·부착
         env:
