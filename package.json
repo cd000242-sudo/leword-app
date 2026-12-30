@@ -1,6 +1,6 @@
 {
   "name": "leword",
-  "version": "2.49.181",
+  "version": "2.49.182",
   "description": "LEWORD - 키워드 마스터 독립 앱",
   "main": "dist/src/main.js",
   "scripts": {
@@ -154,6 +154,9 @@
       "scripts/adsense-benchmarks-measure.cjs",
       "scripts/adsense-benchmarks-sources-all.json",
       "scripts/homefeed-benchmarks-core.cjs",
+      "scripts/homefeed-benchmarks-story.cjs",
+      "scripts/homefeed-benchmarks-category.cjs",
+      "scripts/homefeed-benchmarks-trends.cjs",
       "scripts/preemption-candidates.js",
       "scripts/preemption-current-sources.js",
       "scripts/candidate-shards.js",
