@@ -1,0 +1,68 @@
+name: Windows Pack
+# Packing branch only: checks the pushed commit, builds the installer and keeps it as an artifact. Nothing is published from here.
+on:
+  push:
+    branches: ['codex/pack-windows-*']
+permissions:
+  contents: read
+env:
+  SOURCE_SHA: '7c9d99f004443a66c312c9e6166003f6a6a30eef'
+  VERSION: '2.49.182'
+  PUPPETEER_SKIP_DOWNLOAD: 'true'
+jobs:
+  pack:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: '7c9d99f004443a66c312c9e6166003f6a6a30eef', persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - name: Korean clock
+        shell: pwsh
+        run: tzutil /s "Korea Standard Time"
+      - name: Exact version
+        run: node -e "require('assert').strictEqual(require('./package.json').version, process.env.VERSION)" && test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+      - name: Install
+        run: for a in 1 2 3; do npm ci && npm --prefix apps/mobile ci && exit 0; sleep 20; done; exit 1
+      - name: Bundled browser
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/c.zip" https://storage.googleapis.com/chrome-for-testing-public/121.0.6167.85/win64/chrome-win64.zip
+          echo "f75c01deec75f2f49e4a7485f583f4da8e84335cb7807bc8b83982e7db70b44e  $RUNNER_TEMP/c.zip" | sed 's#\\#/#g' | sha256sum -c -
+          mkdir -p resources && unzip -q "$RUNNER_TEMP/c.zip" -d "$RUNNER_TEMP/c" && mv "$RUNNER_TEMP/c/chrome-win64" resources/chromium && ls resources/chromium | wc -l
+      - name: Prepare and build
+        run: node scripts/prepare-dist.js && npm run build
+      - name: Checks
+        run: npm run lint:sss && npm run health:sanity && npm run mobile:export:android && npm run verify:mobile
+      - name: Installer
+        run: npx electron-builder --win --publish never
+      - name: Installed app loads its parts
+        run: |
+          cat > "$RUNNER_TEMP/smoke.js" <<'JS'
+          globalThis.File = globalThis.File || class File extends Blob { constructor(p, n, o) { super(p, o); this.name = n; } };
+          const path = require('path');
+          const r = require('module').createRequire(path.resolve('release/win-unpacked/resources/app.asar') + '/package.json');
+          let bad = 0;
+          for (const m of ['sharp', 'puppeteer', 'electron-updater', './dist/src/utils/naver-search-count.js', './dist/src/utils/naver-api-hub.js', './dist/src/utils/direct-serp-fetch.js', './dist/src/utils/published-seats.js', './dist/src/utils/leword-proof.js', './scripts/adsense-benchmarks.cjs', './scripts/adsense-benchmarks-core.cjs', './scripts/adsense-benchmarks-measure.cjs', './scripts/homefeed-benchmarks-core.cjs', './scripts/lib/doc-ledger.cjs']) {
+            try { r(m); console.log('ok', m); } catch (e) { bad += 1; console.log('FAIL', m, String(e.message).split('\n')[0]); }
+          }
+          r('sharp')({ create: { width: 20, height: 20, channels: 3, background: '#fff' } }).png().toBuffer().then((b) => { console.log('sharp png', b.length); process.exit(bad ? 1 : 0); });
+          JS
+          ELECTRON_RUN_AS_NODE=1 ./release/win-unpacked/LEWORD.exe "$RUNNER_TEMP/smoke.js"
+          npx asar list release/win-unpacked/resources/app.asar > release/asar-list.txt; wc -l release/asar-list.txt
+          (cd release/win-unpacked && find . -type f | sort) > release/unpacked-list.txt
+      - name: Files and sums
+        run: |
+          ls -la release && cat release/latest.yml && grep -q "^version: $VERSION" release/latest.yml && sha256sum release/*.exe release/*.blockmap release/latest.yml
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          retention-days: 5
+          if-no-files-found: error
+          compression-level: 0
+          path: |
+            release/*.exe
+            release/*.blockmap
+            release/latest.yml
+            release/*-list.txt
