@@ -36,6 +36,8 @@ export function judgeSeat(page, visitors, aimed) {
   if (seat === 'shut' && !Number.isFinite(aimed)) return null;
   return {
     seat: seat !== 'shut' ? seat : aimed > 0 ? 'shut' : 'quiet',
+    // Mobile integrated results, including older blog posts and posts without a date.
+    blogCount: seats.filter(({ kind }) => kind === 'blog').length,
     week,
     wrote: seat === 'shut' ? aimed : null,
     newest: ages.length ? Math.min(...ages) : null,

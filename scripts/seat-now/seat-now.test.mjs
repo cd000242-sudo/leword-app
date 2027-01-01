@@ -26,11 +26,13 @@ test('an empty week is "quiet" when nobody wrote and "shut" when people wrote in
 
 test('posts of this week on the page are proof by themselves', () => {
   const seat = judgeSeat(page(1, 3, 6, 40), new Map([['b1', 120]]), null);
-  assert.deepEqual(seat, { seat: 'open', week: 3, wrote: null, newest: 1, small: { age: 3, visitors: 120 } });
+  assert.deepEqual(seat, { seat: 'open', blogCount: 4, week: 3, wrote: null, newest: 1, small: { age: 3, visitors: 120 } });
   assert.equal(judgeSeat(page(2, 40), new Map(), null).seat, 'narrow');
 });
 
 test('no blog post on the page at all is not an age of zero', () => {
+  assert.equal(judgeSeat({ read: true, posts: [{ kind: 'cafe', age: 1, blog: null }] }, new Map(), 0).blogCount, 0);
+  assert.equal(judgeSeat(page(null, 1, 20), new Map(), null).blogCount, 3);
   assert.equal(judgeSeat({ read: true, posts: [{ kind: 'cafe', age: 1, blog: null }] }, new Map(), 0).newest, null);
 });
 
