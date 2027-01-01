@@ -18,7 +18,7 @@
  *   large  대형        — 검색량 1만 이상이면서 문서수 1만 초과 (황금비가 1 넘어도 대형이다)
  * 목록은 niche → mid → plain → large. 목표 개수에서 자르면 대형부터 빠진다. 같은 등급 안은 원래 순서(신규 → 재추천, 입찰가 등).
  */
-const { selectRows, normalizeKeyword } = require('./today-picks-selection');
+const { selectRows, normalizeKeyword, measuredRatio } = require('./today-picks-selection');
 
 const NICHE_MAX_VOLUME = 10000;
 const FRONT_MAX_DOCS = 10000;
@@ -30,7 +30,7 @@ function tierOf(row, minRatio = 1) {
   const volume = Number(row && row.searchVolume);
   const docs = Number(row && row.documentCount);
   if (!(volume > 0)) return 'plain';
-  const ratio = Number.isFinite(Number(row.ratio)) && row.ratio !== null ? Number(row.ratio) : (docs > 0 ? volume / docs : 0);
+  const ratio = measuredRatio(row);
   const golden = ratio >= minRatio;
   if (volume < NICHE_MAX_VOLUME) return golden ? 'niche' : 'plain';
   return golden && docs <= FRONT_MAX_DOCS ? 'mid' : 'large';

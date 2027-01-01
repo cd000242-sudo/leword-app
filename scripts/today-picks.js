@@ -258,7 +258,7 @@ async function main() {
       searchVolume: c.searchVolume,
       documentCount,
       measuredAt,
-      ratio: Math.round((c.searchVolume / documentCount) * 100) / 100,
+      ratio: c.searchVolume / documentCount,
       depth: typeof c.depth === 'number' ? c.depth : null,
       comp: c.comp || null,
       source: String(c.source || '').split(':')[0] || null,
@@ -287,7 +287,7 @@ async function main() {
         && cachedMeasurement({count:row.documentCount,measuredAt:row.measuredAt})) : [];
     // 대형 황금만으로 목표가 찬 주제는 그대로 두지 않는다 — 니치 · 고볼륨 저경쟁이 목표만큼 있을 때만 이어 싣기로 건너뛴다.
     if (sameDayRows.length >= keep && (cacheOnly || countFront(sameDayRows,minRatio)>=keep)) {
-      const rows=publishRows(chooseRows(sameDayRows,orderGoldenByMoney));
+      const rows=publishRows(markUltra(chooseRows(sameDayRows,orderGoldenByMoney), isGoldenSss, minRatio));
       result.topics.push({topic:t,candidates:rows.length,measured:rows.length,golden:rows.filter(row=>row.ratio>=minRatio).length,targetCount:keep,shortfall:0,...tierSummary(rows,keep,minRatio),rows});
       docs.stats.reused+=rows.length;
       console.log(`  ${t} 유효한 ${rows.length}개 유지 — 부족한 주제만 추가 수집`);
@@ -295,8 +295,8 @@ async function main() {
     }
     const prev = resumedTopics.get(t);
     if (resumed?.selectionVersion === 2 && resumed?.round?.id === round.id && prev && countFront(prev.rows,minRatio) >= keep && prev.rows.length === keep && prev.rows.every(row => suitable(String(row.keyword)) && !history.has(flat(row.keyword)) && isOpen(row.keyword) && cachedMeasurement({count:row.documentCount,measuredAt:row.measuredAt}))) {
-      const rows=publishRows(chooseRows(prev.rows,orderGoldenByMoney));
-      result.topics.push({...prev,rows,targetCount:keep,shortfall:0,...tierSummary(rows,keep,minRatio)});
+      const rows=publishRows(markUltra(chooseRows(prev.rows,orderGoldenByMoney), isGoldenSss, minRatio));
+      result.topics.push({...prev,rows,golden:rows.filter(row=>row.ratio>=minRatio).length,targetCount:keep,shortfall:0,...tierSummary(rows,keep,minRatio)});
       console.log(`  ${t.padEnd(8)} 이전 결과 재사용 — 황금 ${prev.golden} 이미 찼다`);
       continue;
     }
@@ -395,7 +395,7 @@ async function main() {
     const selected = selectNicheFirst(shown.map(priced),history,keep,minRatio,orderGoldenByMoney,ranker.rowOrder,reader.arrange);
     // 연관 황금 재료 = 이번 회차에 잰 황금 + 14일 재고 황금(그 주제) — 추가 호출 없음. 판에 실린 말은 연관에서 뺀다.
     const relatedPool = [...golden, ...inventoryGoldenRows(inventory, t, minRatio, Date.parse(startedAt))
-      .filter(r=>suitable(String(r.keyword))).map((r) => ({ ...r, ratio: Math.round((r.searchVolume / r.documentCount) * 100) / 100 }))];
+      .filter(r=>suitable(String(r.keyword))).map((r) => ({ ...r, ratio: r.searchVolume / r.documentCount }))];
     const rows = publishRows(attachRelated(markUltra(selected, isGoldenSss), relatedPool, { minRatio, limit: 5, isUltra: isGoldenSss }));
     const goldenCount=rows.filter(row=>row.ratio>=minRatio).length;
     result.topics.push({ topic: t, candidates: cand.length, measured: golden.length + others.length, golden: goldenCount, priorGolden, expandedGolden: expanded, targetCount:keep, shortfall:keep-rows.length, ...tierSummary(rows,keep,minRatio), rows });

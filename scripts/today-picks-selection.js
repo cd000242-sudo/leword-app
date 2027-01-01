@@ -1,5 +1,12 @@
 // Public selection history travels with the board, so it survives runner/cache changes.
 const WINDOW_DAYS = 7;
+// 보관판의 ratio는 소수 둘째 자리에서 반올림돼 있다. 등급·순서에는 실측 원값을 쓴다.
+function measuredRatio(row) {
+  const volume = row?.searchVolume;
+  const docs = row?.documentCount;
+  if (volume === undefined && docs === undefined) return Number.isFinite(row?.ratio) ? row.ratio : 0;
+  return Number.isFinite(volume) && volume > 0 && Number.isFinite(docs) && docs > 0 ? volume / docs : 0;
+}
 const normalizeKeyword = (value) => String(value || '').normalize('NFKC').replace(/\s+/g, '').toLowerCase();
 const rowsOf = (board) => (Array.isArray(board?.topics) ? board.topics : []).flatMap(t => Array.isArray(t.rows) ? t.rows : []);
 // 최근 7일은 신규 탐색에서 제외하되, 신규 황금 부족 시 재측정 후 보충한다.
@@ -107,7 +114,7 @@ function candidatePools(seeds, history, limit, order = byVolume, arrange = group
 // 신규 황금 → 재측정한 최근 황금 → 신규 일반 → 최근 일반 순.
 // 황금 조건과 신규 여부를 함께 보며, 재추천은 마지막 추천 날짜를 표시한다.
 function selectRows(rows, history, keep, minRatio = 1, orderGolden = rows => [...rows].sort((a,b)=>b.ratio-a.ratio), orderOthers = bySeasonFlagThenRatio, arrange = group => group) {
-  const candidates = unique(rows);
+  const candidates = unique(rows).map(row => ({ ...row, ratio: measuredRatio(row) }));
   const gold = candidates.filter(row=>row.ratio>=minRatio);
   const golden = [...arrange(orderGolden(gold.filter(row=>!history.has(normalizeKeyword(row.keyword))))),
     ...arrange(orderGolden(gold.filter(row=>history.has(normalizeKeyword(row.keyword)))))];
@@ -151,7 +158,7 @@ function archivedGoldenRows(boards, topic, minRatio = 1) {
       for (const row of Array.isArray(t.rows) ? t.rows : []) {
         const key = normalizeKeyword(row?.keyword);
         if (!key) continue;
-        const ratio = typeof row.ratio === 'number' ? row.ratio : (row.searchVolume > 0 && row.documentCount > 0 ? row.searchVolume / row.documentCount : 0);
+        const ratio = measuredRatio(row);
         if (row.searchVolume > 0 && row.documentCount > 0 && ratio >= minRatio) {
           latest.set(key, {keyword:row.keyword,searchVolume:row.searchVolume,documentCount:row.documentCount,measuredAt:row.measuredAt,depth:row.depth,comp:row.comp,source:row.source,lastShownAt:board.builtAt});
         } else latest.delete(key);
@@ -168,4 +175,4 @@ function completeRound(board, roundId, keep) {
     && board.topics.every(topic=>Array.isArray(topic.rows) && topic.rows.length>=keep);
 }
 
-module.exports = {BLOCK_DAYS,WINDOW_DAYS,normalizeKeyword,recentHistory,selectionHistory,updateHistory,candidatePools,selectRows,priorGoldenRows,completeRound,shownByDay,blockedKeywords,archivedGoldenRows};
+module.exports = {measuredRatio,BLOCK_DAYS,WINDOW_DAYS,normalizeKeyword,recentHistory,selectionHistory,updateHistory,candidatePools,selectRows,priorGoldenRows,completeRound,shownByDay,blockedKeywords,archivedGoldenRows};

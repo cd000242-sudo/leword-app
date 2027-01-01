@@ -7,6 +7,7 @@
  * 연관 판정은 연관어 확장(today-picks-expand)과 같은 규칙: 4자 이상 낱말은 연속 3자 조각, 3자 이하는 통째로 겹치면 같은 갈래.
  * 초황금은 앱 등급표 SSS(classic 또는 winnable, src/utils/grade.ts isGoldenSss) — 판정 함수는 today-picks.js 가 넘긴다.
  */
+const { measuredRatio } = require('./today-picks-selection');
 const flat = (s) => String(s || '').replace(/\s+/g, '').toLowerCase();
 
 function piecesOf(keyword) {
@@ -20,11 +21,16 @@ function isRelatedKeyword(base, other) {
   return piecesOf(base).some((p) => key.includes(p));
 }
 
-const ultraOf = (r, isUltra) => isUltra(Number(r.searchVolume), Number(r.documentCount), Number(r.ratio));
+const ultraOf = (r, isUltra) => isUltra(Number(r.searchVolume), Number(r.documentCount), measuredRatio(r));
 
 /** 초황금 행에 ultra: true (아닌 행은 칸을 만들지 않는다). 새 배열 · 새 객체. */
-function markUltra(rows, isUltra) {
-  return (rows || []).map((r) => (ultraOf(r, isUltra) ? { ...r, ultra: true } : r));
+function markUltra(rows, isUltra, minRatio = 1) {
+  return (rows || []).map(({ ultra, related, ...r }) => {
+    const row = { ...r, ratio: measuredRatio(r) };
+    const kept = Array.isArray(related) ? related.filter(p => p?.keyword && measuredRatio(p) >= minRatio)
+      .map(p => ({ ...p, ratio: measuredRatio(p), ultra: ultraOf(p, isUltra) })) : [];
+    return { ...row, ...(ultraOf(row, isUltra) ? { ultra: true } : {}), ...(kept.length ? { related: kept } : {}) };
+  });
 }
 
 /** 행마다 연관 황금(판에 실린 말 제외) — 초황금 먼저, 황금비 높은 순, limit 개. 없으면 칸을 만들지 않는다. */
@@ -33,10 +39,10 @@ function attachRelated(rows, pool, { minRatio, limit = 5, isUltra }) {
   const seen = new Set();
   const golden = (pool || []).filter((p) => {
     const key = flat(p.keyword);
-    const ok = key && !onBoard.has(key) && !seen.has(key) && Number(p.documentCount) > 0 && Number(p.ratio) >= minRatio;
+    const ok = key && !onBoard.has(key) && !seen.has(key) && Number(p.documentCount) > 0 && measuredRatio(p) >= minRatio;
     if (ok) seen.add(key);
     return ok;
-  }).map((p) => ({ keyword: p.keyword, searchVolume: p.searchVolume, documentCount: p.documentCount, ratio: p.ratio, ultra: ultraOf(p, isUltra) }));
+  }).map((p) => ({ keyword: p.keyword, searchVolume: p.searchVolume, documentCount: p.documentCount, ratio: measuredRatio(p), ultra: ultraOf(p, isUltra) }));
   return (rows || []).map((r) => {
     const related = golden.filter((p) => isRelatedKeyword(r.keyword, p.keyword))
       .sort((a, b) => Number(b.ultra) - Number(a.ultra) || b.ratio - a.ratio)

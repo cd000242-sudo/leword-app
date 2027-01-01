@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 const { recentHistory, updateHistory, candidatePools, selectRows, completeRound, normalizeKeyword, priorGoldenRows } = require('../../../scripts/today-picks-selection');
 const now = Date.parse('2026-09-28T10:30:00Z');
 const date = (days: number) => new Date(now - days * 86400000).toISOString();
-const row = (keyword: string, ratio = 0.5) => ({ keyword, searchVolume: 1000, documentCount: 2000, ratio });
+const row = (keyword: string, ratio = 0.5) => ({ keyword, searchVolume: 2000 * ratio, documentCount: 2000, ratio });
 const board = (keywords: string[], days = 1) => ({builtAt:date(days),topics:[{topic:'경제',rows:keywords.map(k=>row(k))}]});
 
 describe('추천키워드 7일 이력과 30개 선정', () => {
