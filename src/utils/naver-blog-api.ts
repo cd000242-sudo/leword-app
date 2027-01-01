@@ -371,7 +371,16 @@ function withNaverBlogOpenApiQuotaFileLock<T>(action: () => T): T {
     } catch (error: any) {
       // Windows answers EPERM, not EEXIST, while another process is deleting the lock (searchad-quota-governor.ts does the same).
       if (!['EEXIST', 'EPERM', 'EBUSY', 'EACCES'].includes(String(error?.code))) throw error;
-      const lockStat = error.code === 'EEXIST' ? lstatQuotaPath(lockFile) : null;
+      // The other writer may start deleting its lock after open returned EEXIST.
+      // Never take ownership here. Retry the exclusive open within the same deadline.
+      let lockStat: fs.Stats | null = null;
+      if (error.code === 'EEXIST') {
+        try {
+          lockStat = lstatQuotaPath(lockFile);
+        } catch (statError: any) {
+          if (!['EPERM', 'EACCES', 'EBUSY'].includes(String(statError?.code))) throw statError;
+        }
+      }
       if (lockStat?.isSymbolicLink() || (lockStat && !lockStat.isFile())) {
         throw new Error(`unsafe Naver OpenAPI quota lock file: ${lockFile}`);
       }

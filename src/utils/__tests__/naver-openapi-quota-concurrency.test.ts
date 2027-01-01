@@ -247,6 +247,34 @@ async function main(): Promise<void> {
       activeLock.stderr || activeLock.stdout);
     fs.unlinkSync(`${quotaFile}.lock`);
 
+    // Windows can deny lstat between a failed exclusive open and another writer deleting its lock.
+    const pendingDelete = spawnSync(process.execPath, [
+      '-r', 'ts-node/register/transpile-only', '-e', `
+        const fs = require('fs'), api = require(${JSON.stringify(modulePath)});
+        const open = fs.openSync, stat = fs.lstatSync;
+        const lock = process.env.LEWORD_NAVER_OPENAPI_QUOTA_STATE_FILE + '.lock';
+        let attempts = 0, denied = false;
+        fs.openSync = (name, ...args) => {
+          if (name === lock && ++attempts === 1) throw Object.assign(Error('busy'), {code: 'EEXIST'});
+          return open(name, ...args);
+        };
+        fs.lstatSync = (name, ...args) => {
+          if (name === lock && attempts === 1) {
+            denied = true;
+            throw Object.assign(Error('delete pending'), {code:'EPERM'});
+          }
+          return stat(name, ...args);
+        };
+        api.markNaverBlogOpenApiQuotaBlocked({clientId:'pending',clientSecret:'fake',label:'fixture'});
+        if (!denied || attempts !== 2 || fs.existsSync(lock)) process.exit(2);
+      `,
+    ], {
+      cwd: root, encoding: 'utf8', timeout: 15_000,
+      env: { ...process.env, LEWORD_NAVER_OPENAPI_QUOTA_STATE_FILE: quotaFile },
+    });
+    assert('pending deletion during lock inspection retries the exclusive open',
+      pendingDelete.status === 0, pendingDelete.stderr || String(pendingDelete.status));
+
     const safeDirectory = path.join(fixtureRoot, 'safe-quota-root');
     const linkedDirectory = path.join(fixtureRoot, 'linked-quota-root');
     fs.mkdirSync(safeDirectory);
