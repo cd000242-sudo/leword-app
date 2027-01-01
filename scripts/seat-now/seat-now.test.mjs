@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { daysAgo } from '../affiliate-now/page.mjs';
 import { citedPosts, dayOf, pickUnread } from './cited-rules.mjs';
-import { aimedThisWeek, dropUnlisted, judgeSeat, listedKeywords, pickDue } from './rules.mjs';
+import { aimedThisWeek, dropUnlisted, judgeSeat, listedKeywords, pickDue, todaysWords } from './rules.mjs';
 
 const NOW = Date.parse('2026-12-24T03:00:00Z');
 const page = (...ages) => ({ read: true, posts: ages.map((age, i) => ({ kind: 'blog', age, blog: `b${i}` })), products: [] });
@@ -70,4 +70,14 @@ test('the day printed on a post is the Korean day', () => {
   assert.equal(dayOf(html('2026. 12. 16. 9:30'), NOW, daysAgo), '2026-12-16');
   assert.equal(dayOf(html('3시간 전'), NOW, daysAgo), '2026-12-24');
   assert.equal(dayOf('<p>삭제된 글</p>', NOW, daysAgo), null);
+});
+
+test("today's words are listed and opened before the boards, even when a board word was never measured", () => {
+  const best = { topics: [{ topic: '비즈니스·경제', rows: [{ keyword: '부가세 신고기간' }], still: [{ keyword: '연말정산 기간' }] }] };
+  const now = Date.parse('2027-01-02T00:00:00Z');
+  const listed = listedKeywords({ rows: [{ keyword: '황금' }] }, { topics: [{ rows: [{ keyword: '추천', tier: 'niche' }] }] }, best);
+  assert.deepEqual(listed, ['부가세 신고기간', '연말정산 기간', '황금', '추천']);
+  const seats = { '부가세 신고기간': { at: '2027-01-01T00:00:00Z' }, '연말정산 기간': { at: '2027-01-01T20:00:00Z' } };
+  assert.deepEqual(pickDue(listed, seats, now, 2, todaysWords(best)), ['부가세 신고기간', '황금']);
+  assert.deepEqual(todaysWords(null), []);
 });

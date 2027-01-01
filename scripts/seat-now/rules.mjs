@@ -47,18 +47,22 @@ export function judgeSeat(page, visitors, aimed) {
 
 const listOf = (value) => (Array.isArray(value) ? value : []);
 
-/** Every search the two boards show, golden board first. Recommended words: only the small and middle ones, the big ones are not for a new post. */
-export function listedKeywords(golden, picks) {
+/** "오늘 쓸 말" (today-best): chosen for today, so their first page is opened before anything else. */
+export const todaysWords = (best) => listOf(best?.topics).flatMap((topic) => [...listOf(topic.rows), ...listOf(topic.still)]).map((row) => row.keyword).filter(Boolean);
+
+/** Every search the boards show: today's words, then the golden board. Recommended words: only the small and middle ones, the big ones are not for a new post. */
+export function listedKeywords(golden, picks, best = null) {
   const picked = listOf(picks?.topics).flatMap((topic) => listOf(topic.rows)).filter(({ tier }) => tier === 'niche' || tier === 'mid');
-  return [...new Set([...listOf(golden?.rows), ...picked].map((row) => row.keyword).filter(Boolean))];
+  return [...new Set([...todaysWords(best), ...[...listOf(golden?.rows), ...picked].map((row) => row.keyword).filter(Boolean)])];
 }
 
-/** Never measured first (in board order), then the oldest; anything measured within DUE_AFTER hours waits. */
-export function pickDue(listed, seats, now, limit) {
+/** `first` words lead. Then never measured (in board order), then the oldest; anything measured within DUE_AFTER hours waits. */
+export function pickDue(listed, seats, now, limit, first = []) {
+  const leads = new Set(first);
   const measured = (keyword) => Date.parse(seats[keyword]?.at ?? '') || 0;
   return listed.filter((keyword) => now - measured(keyword) >= DUE_AFTER * HOUR)
     .map((keyword, order) => ({ keyword, order, at: measured(keyword) }))
-    .sort((a, b) => a.at - b.at || a.order - b.order)
+    .sort((a, b) => Number(leads.has(b.keyword)) - Number(leads.has(a.keyword)) || a.at - b.at || a.order - b.order)
     .slice(0, limit)
     .map(({ keyword }) => keyword);
 }

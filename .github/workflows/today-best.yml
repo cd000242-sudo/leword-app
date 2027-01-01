@@ -1,0 +1,128 @@
+name: 오늘 쓸 말 (분야마다 오늘 쓸 이유가 있는 말만)
+
+# 2027-01-02 사장님 "네이버 추천키워드가 그날그날의 키워드로 안 보여, 중복도 계속 보이고 쓸모있는 건 100개 중 1개꼴이야" ·
+# "지원금이나 보조금 같이 돈과 관련된 정보가 안 보여". 추천키워드 판(today-picks)은 그대로 두고 그 위에 짧은 목록을 하나 만든다.
+#   1) 검색창 자동완성(지원금 · 세금 · 시험 · 여행 등 약 320개 이름)과 씨앗 창고의 열흘 사이 증가에서 후보를 모은다
+#   2) 데이터랩 날짜별 400일로 지금 오르는지, 작년 이맘때 다음 2주에 올랐는지, 이미 지났는지 본다
+#   3) 구독 AI 가 글로 답할 수 있는 말인지 읽고 분야를 정한다(수치는 만들지 않는다)
+#   4) 한 주제는 이틀만 앞에 세우고 쉬게 한다. 첫 화면은 seat-now 회차가 이 목록부터 연다.
+# 블로그 문서 수를 묻지 않으므로 2027-01-25 네이버 검색 API 축소와 상관없다.
+
+on:
+  schedule:
+    - cron: '20 19 * * *'   # 한국 04:20
+    - cron: '10 3 * * *'    # 한국 12:10 — 아침에 처음 보인 말만 더 잰다
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: today-best
+  cancel-in-progress: false
+
+jobs:
+  best:
+    # 검색광고는 회차당 낱말 150개(5개에 1요청 = 30번, 실패하면 한 번 더). 처음 크기는 first-volumes.json 에 있어 새 말과 오래된 수만 다시 묻는다.
+    env:
+      LEWORD_SEARCHAD_SOFT_CEILING: '40'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - name: Test the rules
+        run: node --test scripts/today-best/today-best.test.mjs
+      # --ignore-scripts 금지: 엔진(agent-cli)이 electron 을 import 한다.
+      - name: npm ci (행업 방어)
+        run: |
+          for i in 1 2 3; do
+            timeout 600 npm ci && exit 0
+            echo "npm ci 실패 또는 10분 초과 — 재시도 $i/3"
+          done
+          exit 1
+      - name: 구독 CLI 폴백 준비
+        uses: ./.github/actions/setup-subscription-agents
+      - name: Checkout website
+        uses: actions/checkout@v4
+        with:
+          repository: cd000242-sudo/naver
+          ssh-key: ${{ secrets.SITE_REPO_SSH_KEY }}
+          path: site
+          sparse-checkout: spa/public/data
+      # The recommended board renews the warehouse every day and keeps it in this cache; the committed one is some days old.
+      - name: 오늘 씨앗 창고 가져오기
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            .today-picks-cache
+            data/seed-db.json
+          key: today-picks-v1-read-${{ github.run_id }}
+          restore-keys: today-picks-v1-
+      - name: 열흘 전 씨앗 창고 가져오기
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          before=$(date -u -d '9 days ago' +%Y-%m-%dT%H:%M:%SZ)
+          sha=$(gh api "repos/${{ github.repository }}/commits?path=data/seed-db.json&until=$before&per_page=1" --jq '.[0].sha')
+          echo "before: $sha"
+          gh api -H 'Accept: application/vnd.github.raw' "repos/${{ github.repository }}/contents/data/seed-db.json?ref=$sha" > before-seed-db.json
+          ls -l before-seed-db.json
+      - name: 지난 회차의 기억 복원
+        uses: actions/cache/restore@v4
+        with:
+          path: .today-best
+          key: today-best-memory-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: today-best-memory-
+      - name: 네이버 검색 하루 합계 읽기
+        uses: ./.github/actions/naver-search-day
+        with:
+          mode: start
+      - name: 오늘 쓸 말 고르기
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          NAVER_CLIENT_ID: ${{ secrets.NAVER_CLIENT_ID }}
+          NAVER_CLIENT_SECRET: ${{ secrets.NAVER_CLIENT_SECRET }}
+          NAVER_APIHUB_KEY_ID: ${{ secrets.NAVER_APIHUB_KEY_ID }}
+          NAVER_APIHUB_KEY_POOL: ${{ secrets.NAVER_APIHUB_KEY_POOL }}
+          NAVER_APIHUB_KEY: ${{ secrets.NAVER_APIHUB_KEY }}
+          LEWORD_SEARCH_CALL_CEILING: '1'
+          NAVER_SEARCH_AD_ACCESS_LICENSE: ${{ secrets.NAVER_SEARCH_AD_ACCESS_LICENSE }}
+          NAVER_SEARCH_AD_SECRET_KEY: ${{ secrets.NAVER_SEARCH_AD_SECRET_KEY }}
+          NAVER_SEARCH_AD_CUSTOMER_ID: ${{ secrets.NAVER_SEARCH_AD_CUSTOMER_ID }}
+        run: >-
+          node scripts/today-best/run.mjs --now=data/seed-db.json --before=before-seed-db.json
+          --data=site/spa/public/data --memory=.today-best/memory.json --out=today-best.json --minutes=35 --volume-max=150 --trend-max=1600
+      - name: 네이버 검색 횟수 남기기
+        if: always()
+        uses: ./.github/actions/naver-search-day
+        with:
+          mode: end
+      - name: 다음 회차를 위한 기억 저장
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: .today-best
+          key: today-best-memory-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Publish only this file
+        run: |
+          cp today-best.json site/spa/public/data/today-best.json
+          cd site
+          git config user.name 'leword-bot'
+          git config user.email 'bot@leaderspro.kr'
+          git add spa/public/data/today-best.json
+          if git diff --cached --quiet; then echo 'No changes.'; exit 0; fi
+          git commit -m "chore(best): refresh the words for today"
+          for attempt in 1 2 3; do
+            git pull --rebase origin main && git push origin HEAD:main && exit 0
+            if [ -d .git/rebase-merge ] || [ -d .git/rebase-apply ]; then
+              echo '::error::Concurrent change requires review.'
+              exit 1
+            fi
+            sleep 10
+          done
+          echo '::error::Publication failed.'
+          exit 1

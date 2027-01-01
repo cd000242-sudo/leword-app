@@ -9,7 +9,7 @@ import { WEEK } from '../affiliate-now/rules.mjs';
 import count from '../lib/naver-search-count.cjs';
 import limits from '../lib/naver-search-limits.cjs';
 import { ask, dailyVisitors, openPage, readKeys, wait } from '../affiliate-now/sources.mjs';
-import { aimedThisWeek, dropUnlisted, judgeSeat, listedKeywords, pickDue } from './rules.mjs';
+import { aimedThisWeek, dropUnlisted, judgeSeat, listedKeywords, pickDue, todaysWords } from './rules.mjs';
 
 const option = (name, fallback) => process.argv.find((arg) => arg.startsWith(`--${name}=`))?.split('=').slice(1).join('=') ?? fallback;
 const say = (line) => process.stdout.write(`${line}\n`);
@@ -71,11 +71,12 @@ async function main() {
   const data = option('data', '');
   if (!data) throw new Error('--data is required');
   const started = Date.now();
-  const listed = listedKeywords(readJson(path.join(data, 'preemption-board.json')), readJson(path.join(data, 'today-picks.json')));
-  if (!listed.length) throw new Error('both boards are empty');
+  const best = readJson(path.join(data, 'today-best.json'));
+  const listed = listedKeywords(readJson(path.join(data, 'preemption-board.json')), readJson(path.join(data, 'today-picks.json')), best);
+  if (!listed.length) throw new Error('the boards are empty');
   const out = path.join(data, 'seat-now.json');
   const before = readJson(out)?.seats ?? {};
-  const due = pickDue(listed, before, started, Number(option('open', 200)));
+  const due = pickDue(listed, before, started, Number(option('open', 200)), todaysWords(best));
   if (!due.length) { say('every search was measured today'); return; }
 
   const { seats, stopped } = await openAll(readKeys(), due, started + Number(option('minutes', 16)) * 60_000);

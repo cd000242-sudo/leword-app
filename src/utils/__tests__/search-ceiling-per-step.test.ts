@@ -22,6 +22,7 @@ const ROUNDS: Record<string, number> = {
   'homefeed-speed.yml': 6, // publish-homefeed-speed.ts rests four hours between rounds from that day on
   'homefeed-guides.yml': 24, // follows the hourly benchmark round; one news search per card, 26 cards
   'keyword-enrich.yml': 18, 'agent-worker.yml': 1,
+  'today-best.yml': 2, // trend only, no search
 };
 /** build-seed-db.js --maxAgeDays=1: the first step of today-picks really searches in one round of the three. */
 const ONCE_A_DAY = 'today-picks.yml';
