@@ -227,7 +227,9 @@ function writeLedger(value: Record<string, string>): void {
 /** 발행본에서 마지막으로 실린 시각을 읽는다. 못 읽으면 null — '비었다'와 구분한다. */
 export async function lastBuiltAtOf(board: WatchedBoard, fetchImpl: typeof fetch = fetch): Promise<number | null> {
   try {
-    const res = await fetchImpl(`${board.url}?t=${Date.now()}`, { cache: 'no-store' } as RequestInit);
+    const res = await fetchImpl(`${board.url}?t=${Date.now()}`, {
+      cache: 'no-store', signal: AbortSignal.timeout(20_000),
+    });
     if (!res.ok) return null;
     return board.lastBuiltAt(await res.json());
   } catch {
@@ -274,7 +276,8 @@ export async function checkBoardOnce(board: WatchedBoard, nowMs: number = Date.n
 
   const result = await dispatch(board.workflow);
   if (result.ok) {
-    writeLedger({ ...ledger, [key]: new Date(nowMs).toISOString() });
+    // 다른 판의 요청이 먼저 끝나 갱신한 기록도 보존한다.
+    writeLedger({ ...readLedger(), [key]: new Date(nowMs).toISOString() });
     console.log(`[CI-WATCHDOG] ${board.name} ${due.day} ${due.label} 회차가 비어 있어 워크플로를 깨웠다.`);
     return { acted: true, reason: `${board.name} ${due.label} 회차를 깨웠다` };
   }
@@ -282,21 +285,22 @@ export async function checkBoardOnce(board: WatchedBoard, nowMs: number = Date.n
   return { acted: false, reason: `${board.name} 깨우기 실패: ${result.detail}` };
 }
 
-/** 한 바퀴 살펴본다. */
+// 로컬 글감 생성은 다음 20분 점검까지 걸릴 수 있다. 해당 판만 건너뛴다.
+const activeChecks = new Set<string>();
+
 export async function checkOnce(nowMs: number = Date.now()): Promise<{ acted: boolean; reasons: string[] }> {
-  const reasons: string[] = [];
-  let acted = false;
-  for (const board of BOARDS) {
-    // 하나가 죽어도 나머지는 본다 — 감시견이 통째로 멈추면 아무도 안 깨운다.
+  const results = await Promise.all(BOARDS.map(async board => {
+    if (activeChecks.has(board.workflow)) return { acted: false, reason: `${board.name}: 점검 중` };
+    activeChecks.add(board.workflow);
     try {
-      const got = await checkBoardOnce(board, nowMs);
-      reasons.push(got.reason);
-      if (got.acted) acted = true;
+      return await checkBoardOnce(board, nowMs);
     } catch (error) {
-      reasons.push(`${board.name}: ${String((error as Error)?.message || error).slice(0, 120)}`);
+      return { acted: false, reason: `${board.name}: ${String((error as Error)?.message || error).slice(0, 120)}` };
+    } finally {
+      activeChecks.delete(board.workflow);
     }
-  }
-  return { acted, reasons };
+  }));
+  return { acted: results.some(result => result.acted), reasons: results.map(result => result.reason) };
 }
 
 /**
@@ -480,15 +484,27 @@ export function setupCiWatchdogHandlers(): void {
 }
 
 let timer: NodeJS.Timeout | null = null;
+let startupTimer: NodeJS.Timeout | null = null;
 
 export function startCiWatchdog(): void {
   if (timer) return;
+  // 회원 PC에서 운영판 전체를 주기적으로 내려받지 않는다. 앱이 닫히거나
+  // 다시 시작됐다면 진행 중이던 확인 결과로 새 작업을 시작하지 않는다.
+  const tick = async () => {
+    if (await isOwnerPc() && timer === interval) await checkOnce();
+  };
+  const run = () => { void tick().catch(() => console.warn('[CI-WATCHDOG] 다음 점검에서 재시도합니다.')); };
+  const interval = setInterval(run, EVERY_MS);
+  timer = interval;
   // 앱이 막 켜졌을 때 한 번, 그다음부터 20분마다. 켜자마자 도는 것은 "밤새 빠진 회차"를 잡기 위함이다.
-  setTimeout(() => { void checkOnce().catch(() => { /* 조용히 — 다음 차례에 다시 */ }); }, 60_000);
-  timer = setInterval(() => { void checkOnce().catch(() => { /* 조용히 */ }); }, EVERY_MS);
+  startupTimer = setTimeout(() => {
+    startupTimer = null;
+    run();
+  }, 60_000);
   console.log(`[CI-WATCHDOG] ✅ 회차 감시견 시작 — 20분마다 보드 ${BOARDS.length}개를 보고 빠진 회차를 깨운다`);
 }
 
 export function stopCiWatchdog(): void {
+  if (startupTimer) { clearTimeout(startupTimer); startupTimer = null; }
   if (timer) { clearInterval(timer); timer = null; }
 }
