@@ -64,7 +64,7 @@ export function groupSubjects(rows) {
 }
 
 const toRow = ({ main, also }, shown, now, monthlyDays) => ({
-  keyword: main.keyword, want: main.judged.want, kind: main.trend.verdict,
+  keyword: main.keyword, want: main.judged.want.replace(/[\s?.!]+$/, ''), kind: main.trend.verdict,
   why: whyToday(main.trend, { change: main.change, days: monthlyDays }),
   volume: main.volume ?? null, ...(main.about ? { about: true } : {}), docs: main.docs ?? null, weeks: main.trend.weeks, also, ...(main.judged.own ? { own: true } : {}),
   day: dayOf(now) - (shown[norm(main.keyword)]?.[0] ?? dayOf(now)) + 1,

@@ -177,6 +177,12 @@ test('the same thing in many towns takes two rows, the other towns go with the f
   assert.deepEqual(['대구탕', '고령', '영주권 신청', '전기차 보조금'].map(thingOf), ['', '', '', '']);
 });
 
+test('the page adds the question mark, so the question is handed over without one', () => {
+  const trend = { verdict: 'rising', next: null, change: 90, weeks: [1, 2] };
+  const { topics } = selectBest([{ keyword: '스노우체인', volume: 41_370, trend, judged: { use: true, topic: '자동차', want: '내 차에 맞는 체인과 장착법은?', group: '스노우체인' } }], { now: NOW });
+  assert.equal(topics[0].rows[0].want, '내 차에 맞는 체인과 장착법은');
+});
+
 test('no answer leaves the size unknown instead of zero', async () => {
   const found = await hiddenVolumes({ openId: 'a', openSecret: 'b' }, ['자동차세연납'], { word: '청년월세지원', volume: 60_000 }, NOW, { askOne: async () => ({ status: 0, text: '' }), pause: 0, rest: 0 });
   assert.equal(found.size, 0);
