@@ -1,5 +1,5 @@
 /** Which words a member sees today. A topic shows what it has: nothing is added to reach a round number. */
-import { isMoney, isSameFamily, norm } from './words.mjs';
+import { isMoney, isSameFamily, norm, thingOf } from './words.mjs';
 import { LIVE, whyToday } from './trend.mjs';
 
 const DAY = 86_400_000;
@@ -13,6 +13,8 @@ export const REST_DAYS = 10;
 /** Yesterday's subjects fill at most this part of a topic, so that a member who comes every day finds new ones every day. */
 const AGAIN = 0.5;
 const WITH = 5;
+/** The same thing in town after town (seven 눈썰매장 on 2027-01-02) reads as a repetition: this many lead, the other towns go with the first. */
+const TOWNS = 2;
 /** A word only an owner or a visitor can write about still helps some members, but it does not lead. */
 const OWN = 1.5;
 /** Ten times the searches weigh as much as growing twice as fast. */
@@ -44,11 +46,17 @@ export function worth(row) {
   return growth / 60 + SIZE * Math.min(5, size) + (row.trend.verdict === 'rising' ? 0 : 0.6) + (SEAT_WORTH[row.seat] ?? 0) - (row.judged?.own ? OWN : 0);
 }
 
+const inOtherTowns = (subjects, { topic, keyword }) => {
+  const thing = thingOf(keyword);
+  const towns = thing ? subjects.filter((subject) => subject.topic === topic && thingOf(subject.main.keyword) === thing) : [];
+  return towns.length >= TOWNS ? towns[0] : undefined;
+};
+
 /** One post a subject: the other spellings and angles of it go into `also`, which is what the post should cover too. */
 export function groupSubjects(rows) {
   const subjects = [];
   for (const row of rows.filter(live).map((each) => ({ ...each, topic: topicOf(each), worth: worth(each) })).sort((a, b) => b.worth - a.worth)) {
-    const same = subjects.find(({ topic, main }) => topic === row.topic && (main.judged.group === row.judged.group || isSameFamily(main.keyword, row.keyword)));
+    const same = subjects.find(({ topic, main }) => topic === row.topic && (main.judged.group === row.judged.group || isSameFamily(main.keyword, row.keyword))) ?? inOtherTowns(subjects, row);
     if (!same) { subjects.push({ topic: row.topic, main: row, also: [] }); continue; }
     if (same.also.length < WITH && ![same.main.keyword, ...same.also].some((word) => norm(word) === norm(row.keyword))) same.also.push(row.keyword);
   }

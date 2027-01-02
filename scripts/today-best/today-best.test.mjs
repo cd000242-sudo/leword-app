@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isMoney, isNever, isPastDate, isSameFamily } from './words.mjs';
+import { isMoney, isNever, isPastDate, isSameFamily, thingOf } from './words.mjs';
 import { daysLate, koreaDate, readDaily, whyToday } from './trend.mjs';
 import { boardWords, grewSince, mergeWords, seasonWords, shortlist } from './pool.mjs';
 import { shelfOffers, shelfSeeds } from './shelf.mjs';
@@ -165,6 +165,16 @@ test('a policy word whose size the ad tool hides is measured next to a word whos
   assert.equal(found.get('자동차세연납'), 36_000);
   assert.equal(found.get('아무도안찾는말'), 0);
   assert.ok(asked.length === 2 && asked.every((group) => group.length <= 5 && group[0] === '청년월세지원'));
+});
+
+test('the same thing in many towns takes two rows, the other towns go with the first', () => {
+  const trend = { verdict: 'season', next: 200, change: 50, weeks: [1, 2] };
+  const row = (keyword, volume) => ({ keyword, volume, trend, judged: { use: true, topic: '국내여행', want: '어디가 좋은가', group: keyword } });
+  const words = [['안산눈썰매장', 9000], ['대구눈썰매장', 8000], ['김포눈썰매장', 7000], ['용인 눈썰매장', 6000], ['태백 눈꽃축제', 5000], ['해남가볼만한곳', 4000], ['강진가볼만한곳', 3000], ['국내 온천 숙소', 2000]];
+  const { topics } = selectBest(words.map(([keyword, volume]) => row(keyword, volume)), { now: NOW });
+  assert.deepEqual(topics[0].rows.map(({ keyword }) => keyword), ['안산눈썰매장', '대구눈썰매장', '태백 눈꽃축제', '해남가볼만한곳', '강진가볼만한곳', '국내 온천 숙소']);
+  assert.deepEqual(topics[0].rows[0].also, ['김포눈썰매장', '용인 눈썰매장']);
+  assert.deepEqual(['대구탕', '고령', '영주권 신청', '전기차 보조금'].map(thingOf), ['', '', '', '']);
 });
 
 test('no answer leaves the size unknown instead of zero', async () => {

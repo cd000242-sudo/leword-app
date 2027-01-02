@@ -30,6 +30,15 @@ const ENDINGS = /(?:신청방법|하는법|방법|조건|서류|비용|가격|�
 const YEAR = /(?:20)?[23]\d년|20[23]\d/g;
 export const stemOf = (keyword) => { const key = norm(keyword).replace(YEAR, '') || norm(keyword); const stem = key.replace(ENDINGS, ''); return stem.length >= 2 ? stem : key; };
 
+const PLACE = new RegExp(`^(?:${[
+  '서울 부산 대구 인천 광주 대전 울산 세종 경기 강원 충북 충남 전북 전남 경북 경남 제주 서귀포 수원 성남 분당 판교 용인 고양 일산 화성 동탄 안산 안양 평택 부천 광명 시흥 군포 의왕 하남 남양주 구리 의정부 양주 동두천 포천 연천 파주 김포 여주 이천 안성 오산 과천 양평 가평',
+  '춘천 원주 강릉 동해 태백 속초 삼척 홍천 횡성 영월 평창 대관령 정선 철원 화천 양구 인제 고성 양양 청주 충주 제천 보은 옥천 영동 증평 진천 괴산 음성 단양 천안 공주 보령 아산 서산 논산 계룡 당진 금산 부여 서천 청양 홍성 예산 태안',
+  '전주 군산 익산 정읍 남원 김제 완주 진안 무주 장수 임실 순창 고창 부안 목포 여수 순천 나주 광양 담양 곡성 구례 고흥 보성 화순 장흥 강진 해남 영암 무안 함평 영광 장성 완도 진도 신안',
+  '포항 경주 김천 안동 구미 영주 영천 상주 문경 경산 군위 의성 청송 영양 영덕 청도 고령 성주 칠곡 예천 봉화 울진 울릉 창원 마산 진해 진주 통영 사천 김해 밀양 거제 양산 의령 함안 창녕 남해 하동 산청 함양 거창 합천',
+].join(' ').split(' ').join('|')})`);
+/** 안산눈썰매장 -> 눈썰매장. Empty when the word does not begin with a place, or too little is left to tell what it is about. */
+export const thingOf = (keyword) => { const stem = stemOf(keyword); const rest = stem.replace(PLACE, ''); return rest !== stem && rest.length >= 3 ? rest : ''; };
+
 const samePrefix = (a, b) => { let n = 0; while (n < a.length && n < b.length && a[n] === b[n]) n += 1; return n; };
 /** One subject in two spellings or two angles: 연금저축추천 · 연금저축세액공제, ISA계좌 · 중개형ISA계좌. */
 export function isSameFamily(one, other) {
