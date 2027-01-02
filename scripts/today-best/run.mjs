@@ -77,9 +77,9 @@ async function uncoverVolumes(keys, words, volume, now, until) {
 
 async function measureTrends(keys, words, memory, now, { max, until }) {
   const due = words.filter((word) => !fresh(memory[norm(word)], now, alive(memory[norm(word)]) ? KEEP.liveTrend : KEEP.trend)).slice(0, max);
-  const { found, calls } = await dailyInterest(keys, due, now, { until, workers: 4 });
+  const { found, calls, refusals } = await dailyInterest(keys, due, now, { until, workers: 4 });
   const late = daysLate([...found.values()], now);
-  say(`trend: due ${due.length}, measured ${found.size} in ${calls} calls, newest day is ${late} day(s) late`);
+  say(`trend: due ${due.length}, measured ${found.size} in ${calls} calls, newest day is ${late} day(s) late${refusals ? `, refused: ${refusals}` : ''}`);
   return { ...memory, ...Object.fromEntries([...found].map(([word, points]) => [norm(word), { at: now, trend: readDaily(points, now - late * 24 * HOUR) }])) };
 }
 

@@ -35,7 +35,7 @@ jobs:
           node-version: 20
           cache: npm
       - name: Test the rules
-        run: node --test scripts/today-best/today-best.test.mjs
+        run: node --test scripts/today-best/*.test.mjs
       # --ignore-scripts 금지: 엔진(agent-cli)이 electron 을 import 한다.
       - name: npm ci (행업 방어)
         run: |

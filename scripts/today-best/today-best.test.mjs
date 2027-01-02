@@ -10,6 +10,7 @@ import { anchorOf, dailyInterest, hiddenVolumes } from './network.mjs';
 
 const NOW = Date.parse('2027-01-02T03:00:00+09:00');
 const DAY = 86_400_000;
+const answer = (results) => ({ status: 200, text: JSON.stringify({ results }) });
 /** value(days ago) -> points, oldest first */
 const series = (value, days = 400) => Array.from({ length: days }, (_, i) => days - i).map((ago) => ({ period: koreaDate(NOW, ago), ratio: value(ago) })).filter(({ ratio }) => ratio > 0);
 
@@ -147,8 +148,8 @@ test('select: the same day twice keeps the same list', () => {
 
 test('network: a word without a record is known, a failed question is not', async () => {
   let asked = 0;
-  const askOne = async () => { asked += 1; return asked === 1 ? { results: [{ title: '가', data: [{ period: '2027-01-01', ratio: 3 }] }] } : null; };
-  const { found } = await dailyInterest({ openId: 'x', openSecret: 'y' }, ['가', '나', '다', '라', '마', '바'], NOW, { askOne, pause: 0, workers: 1 });
+  const askOne = async () => { asked += 1; return asked === 1 ? answer([{ title: '가', data: [{ period: '2027-01-01', ratio: 3 }] }]) : { status: 400, text: '' }; };
+  const { found } = await dailyInterest({ openId: 'x', openSecret: 'y' }, ['가', '나', '다', '라', '마', '바'], NOW, { askOne, pause: 0, rest: 0, workers: 1 });
   assert.deepEqual([found.get('가').length, found.get('나'), found.has('바')], [1, [], false]);
 });
 
@@ -158,7 +159,7 @@ test('a policy word whose size the ad tool hides is measured next to a word whos
   const asked = [];
   const askOne = async (url, { body }) => {
     const groups = JSON.parse(body).keywordGroups.map(({ groupName }) => groupName); asked.push(groups);
-    return { results: groups.filter((title) => title !== '아무도안찾는말').map((title) => ({ title, data: [{ ratio: title === '자동차세연납' ? 30 : 50 }, { ratio: title === '자동차세연납' ? 30 : 50 }] })) };
+    return answer(groups.filter((title) => title !== '아무도안찾는말').map((title) => ({ title, data: [{ ratio: title === '자동차세연납' ? 30 : 50 }, { ratio: title === '자동차세연납' ? 30 : 50 }] })));
   };
   const found = await hiddenVolumes({ openId: 'a', openSecret: 'b' }, ['자동차세연납', '아무도안찾는말', '셋', '넷', '다섯'], anchor, NOW, { askOne, pause: 0 });
   assert.equal(found.get('자동차세연납'), 36_000);
@@ -167,7 +168,7 @@ test('a policy word whose size the ad tool hides is measured next to a word whos
 });
 
 test('no answer leaves the size unknown instead of zero', async () => {
-  const found = await hiddenVolumes({ openId: 'a', openSecret: 'b' }, ['자동차세연납'], { word: '청년월세지원', volume: 60_000 }, NOW, { askOne: async () => null, pause: 0 });
+  const found = await hiddenVolumes({ openId: 'a', openSecret: 'b' }, ['자동차세연납'], { word: '청년월세지원', volume: 60_000 }, NOW, { askOne: async () => ({ status: 0, text: '' }), pause: 0, rest: 0 });
   assert.equal(found.size, 0);
 });
 
